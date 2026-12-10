@@ -514,7 +514,7 @@ function Get-InstallScriptContent {
         }
         else {
             $silentFlag = if ($Silent) { " --silent" } else { "" }
-            $lines += "winget install --id `"$($app.Id)`" -e$silentFlag --accept-package-agreements --accept-source-agreements"
+            $lines += "winget install --id `"$($app.Id)`" -e --source winget$silentFlag --accept-package-agreements --accept-source-agreements"
         }
         $lines += ""
     }
