@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
 # ==============================================================================
@@ -295,7 +295,7 @@ $DefaultCatalog = @(
     [PSCustomObject]@{ Id="HiBitSoftware.StartUpManager"; Name="HiBit Startup Manager"; Version="2.6.60.100"; Manager="winget"; Source="winget"; Group="System & Hardware"; Tags=@("startup", "boot", "optimization") }
     [PSCustomObject]@{ Id="Henry++.MemReduct"; Name="Mem Reduct"; Version="3.5.2"; Manager="winget"; Source="winget"; Group="System & Hardware"; Tags=@("ram", "memory", "cleaner") }
     [PSCustomObject]@{ Id="zhongyang219.TrafficMonitor.Lite"; Name="TrafficMonitor (Lite)"; Version="1.85.1"; Manager="winget"; Source="winget"; Group="System & Hardware"; Tags=@("monitor", "network", "taskbar") }
-    [PSCustomObject]@{ Id="REALiX.HWiNFO"; Name="HWiNFO®"; Version="8.60"; Manager="winget"; Source="winget"; Group="System & Hardware"; Tags=@("sensors", "hardware", "diagnostics") }
+    [PSCustomObject]@{ Id="REALiX.HWiNFO"; Name="HWiNFO"; Version="8.60"; Manager="winget"; Source="winget"; Group="System & Hardware"; Tags=@("sensors", "hardware", "diagnostics") }
     [PSCustomObject]@{ Id="FinalWire.AIDA64.Extreme"; Name="AIDA64 Extreme"; Version="7.7"; Manager="winget"; Source="winget"; Group="System & Hardware"; Tags=@("benchmark", "hardware", "diagnostics") }
     [PSCustomObject]@{ Id="CPUID.CPU-Z"; Name="CPUID CPU-Z"; Version="3.02"; Manager="winget"; Source="winget"; Group="System & Hardware"; Tags=@("cpu", "specs", "hardware") }
     [PSCustomObject]@{ Id="TechPowerUp.GPU-Z"; Name="TechPowerUp GPU-Z"; Version="2.72.0"; Manager="winget"; Source="winget"; Group="System & Hardware"; Tags=@("gpu", "specs", "hardware") }
