@@ -363,7 +363,7 @@ $PresetProfiles = @{
         "UniKey.UniKey",
         "VideoLAN.VLC",
         "SumatraPDF.SumatraPDF",
-        "abbodi1406.vcredist",
+        "abbodi1406.vcredist"
     )
     "DevWorkstation" = @(
         "Microsoft.VisualStudioCode",
