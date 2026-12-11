@@ -5,32 +5,33 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 # SCRIPT METADATA & VERSIONING
 # ==============================================================================
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "1.5.0"
+$ScriptVersion     = "1.6.0"
 $ScriptReleaseDate = "2026-12-11"
 $ScriptAuthor      = "Nam Hoang"
 
 # ==============================================================================
 # WINGET DETECTION & AUTO-INSTALLER BOOTSTRAP
 # ==============================================================================
-$BootstrapWingetCode = @'
+# Defined as a normal function (no Invoke-Expression). Its source text is
+# re-emitted into generated install scripts through ${function:Ensure-WingetInstalled}.
 function Ensure-WingetInstalled {
-    # 1. Check PATH and standard WindowsApps location
-    $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue
-    $localAppPath = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\winget.exe"
+    # The Invoke-WebRequest progress bar makes large downloads very slow on PS 5.1
+    $ProgressPreference = 'SilentlyContinue'
+    $appsDir = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps"
 
-    if ($wingetCmd -or (Test-Path $localAppPath)) {
-        if (-not $wingetCmd -and (Test-Path $localAppPath)) {
-            $env:PATH += ";$(Split-Path $localAppPath -Parent)"
-        }
-        return $true
+    # 1. Check PATH and the standard WindowsApps location
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $appsDir "winget.exe"))) {
+        if (($env:PATH -split ';') -notcontains $appsDir) { $env:PATH += ";$appsDir" }
     }
+    if (Get-Command winget.exe -ErrorAction SilentlyContinue) { return $true }
 
     Write-Host "[!] winget was not found on this system. Starting automatic installation..." -ForegroundColor Yellow
 
-    # 2. Fast-path: Try registering existing staged AppInstaller package
+    # 2. Fast path: register an already staged AppInstaller package
     try {
         Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop
         Start-Sleep -Seconds 2
+        if (($env:PATH -split ';') -notcontains $appsDir) { $env:PATH += ";$appsDir" }
         if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
             Write-Host "[+] winget registered successfully!" -ForegroundColor Green
             return $true
@@ -39,64 +40,83 @@ function Ensure-WingetInstalled {
         Write-Host "[*] AppInstaller not pre-staged. Downloading official dependencies and MSIX bundle..." -ForegroundColor Cyan
     }
 
-    # 3. Full download & install (VCLibs + UI.Xaml + DesktopAppInstaller)
+    # 3. Full download and install (VCLibs + UI.Xaml + DesktopAppInstaller)
+    $tempDir = Join-Path $env:TEMP ("WingetBootstrap_" + [guid]::NewGuid().ToString('N'))
     try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $tempDir = Join-Path $env:TEMP "WingetBootstrap_$(Get-Random)"
+        # Add TLS 1.2 without removing protocols that are already enabled
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
-        $arch = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { "x86" }
-        $vcLibsUrl = "https://aka.ms/Microsoft.VCLibs.$arch.14.00.Desktop.appx"
+        # Native OS architecture, also correct for 32-bit PowerShell on 64-bit Windows and for ARM64
+        $nativeArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+        $arch = switch ($nativeArch) {
+            'ARM64' { 'arm64' }
+            'AMD64' { 'x64' }
+            default { 'x86' }
+        }
+
+        $vcLibsUrl  = "https://aka.ms/Microsoft.VCLibs.$arch.14.00.Desktop.appx"
         $vcLibsPath = Join-Path $tempDir "Microsoft.VCLibs.Desktop.appx"
-
         Write-Host "    -> Downloading VCLibs Desktop Runtime ($arch)..." -ForegroundColor Gray
-        Invoke-WebRequest -Uri $vcLibsUrl -OutFile $vcLibsPath -UseBasicParsing
+        Invoke-WebRequest -Uri $vcLibsUrl -OutFile $vcLibsPath -UseBasicParsing -ErrorAction Stop
 
-        # Fetch Microsoft.UI.Xaml.2.8 from NuGet
-        $uiXamlZip = Join-Path $tempDir "Microsoft.UI.Xaml.zip"
+        # Microsoft.UI.Xaml 2.8 from NuGet
+        $uiXamlZip     = Join-Path $tempDir "Microsoft.UI.Xaml.zip"
         $uiXamlExtract = Join-Path $tempDir "UIXaml"
         Write-Host "    -> Downloading Microsoft.UI.Xaml 2.8..." -ForegroundColor Gray
-        Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.UI.Xaml/2.8.6" -OutFile $uiXamlZip -UseBasicParsing
+        Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.UI.Xaml/2.8.6" -OutFile $uiXamlZip -UseBasicParsing -ErrorAction Stop
         Expand-Archive -Path $uiXamlZip -DestinationPath $uiXamlExtract -Force
-        $uiXamlAppx = Get-ChildItem -Path (Join-Path $uiXamlExtract "tools\AppX\$arch\Release") -Filter "*.appx" | Select-Object -First 1
+        $uiXamlAppx = Get-ChildItem -Path (Join-Path $uiXamlExtract "tools\AppX\$arch\Release") -Filter "*.appx" -ErrorAction SilentlyContinue | Select-Object -First 1
 
-        # Fetch latest winget-cli release bundle from GitHub
-        Write-Host "    -> Fetching latest winget release from GitHub..." -ForegroundColor Gray
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/winget-cli/releases/latest" -UseBasicParsing
-        $bundleAsset = $release.assets | Where-Object { $_.name -like "*.msixbundle" } | Select-Object -First 1
-        $bundlePath = Join-Path $tempDir $bundleAsset.name
-        Invoke-WebRequest -Uri $bundleAsset.browser_download_url -OutFile $bundlePath -UseBasicParsing
+        # Latest winget bundle: GitHub API first (60 unauthenticated calls per hour per IP),
+        # then Microsoft's own short link as a fallback
+        $bundleUrl = $null
+        try {
+            Write-Host "    -> Fetching latest winget release from GitHub..." -ForegroundColor Gray
+            $release   = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/winget-cli/releases/latest" -UseBasicParsing -ErrorAction Stop
+            $bundleUrl = ($release.assets | Where-Object { $_.name -like "*.msixbundle" } | Select-Object -First 1).browser_download_url
+        } catch {
+            Write-Host "    -> GitHub API not available ($($_.Exception.Message)). Using https://aka.ms/getwinget" -ForegroundColor Gray
+        }
+        if ([string]::IsNullOrWhiteSpace($bundleUrl)) { $bundleUrl = "https://aka.ms/getwinget" }
 
+        $bundlePath = Join-Path $tempDir "Microsoft.DesktopAppInstaller.msixbundle"
+        Write-Host "    -> Downloading App Installer bundle..." -ForegroundColor Gray
+        Invoke-WebRequest -Uri $bundleUrl -OutFile $bundlePath -UseBasicParsing -ErrorAction Stop
+
+        # Add-AppxPackage itself refuses packages that are not validly signed, so a tampered
+        # download fails here instead of being installed.
         Write-Host "    -> Installing dependencies and App Installer..." -ForegroundColor Cyan
-        Add-AppxPackage -Path $vcLibsPath -ErrorAction SilentlyContinue
+        $depErrors = @()
+        Add-AppxPackage -Path $vcLibsPath -ErrorAction SilentlyContinue -ErrorVariable +depErrors
         if ($uiXamlAppx) {
-            Add-AppxPackage -Path $uiXamlAppx.FullName -ErrorAction SilentlyContinue
+            Add-AppxPackage -Path $uiXamlAppx.FullName -ErrorAction SilentlyContinue -ErrorVariable +depErrors
+        }
+        foreach ($e in $depErrors) {
+            # Usually harmless ("a higher version is already installed"), but shown so a real failure is visible
+            Write-Host "    [~] Dependency note: $($e.Exception.Message)" -ForegroundColor DarkYellow
         }
         Add-AppxPackage -Path $bundlePath -ErrorAction Stop
 
-        # Refresh PATH for current session
-        $appsDir = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps"
-        if ($env:PATH -notlike "*$appsDir*") {
-            $env:PATH += ";$appsDir"
-        }
-
-        Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (($env:PATH -split ';') -notcontains $appsDir) { $env:PATH += ";$appsDir" }
 
         if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
             Write-Host "[+] winget installed successfully!" -ForegroundColor Green
             return $true
         }
+        Write-Host "[X] App Installer was installed but winget.exe is still not found. Sign out and back in, then retry." -ForegroundColor Red
+        return $false
     } catch {
         Write-Host "[X] Failed to install winget automatically: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host "    Please install 'App Installer' from the Microsoft Store manually." -ForegroundColor Yellow
         return $false
+    } finally {
+        Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    return $false
 }
-'@
 
-# Load function into current script scope
-Invoke-Expression $BootstrapWingetCode
+# Source text of the function, used when writing standalone install scripts
+$BootstrapWingetCode = "function Ensure-WingetInstalled {`r`n$(${function:Ensure-WingetInstalled})`r`n}"
 
 # Check winget on GUI startup
 function Test-WingetAvailable {
@@ -111,10 +131,15 @@ if (-not (Test-WingetAvailable)) {
         [System.Windows.MessageBoxImage]::Warning
     )
     if ($promptInstall -eq [System.Windows.MessageBoxResult]::Yes) {
-        $installWingetScript = "$BootstrapWingetCode`r`nEnsure-WingetInstalled`r`nWrite-Host 'You may now close this window.' -ForegroundColor Green"
-        $tempWingetPs1 = Join-Path $env:TEMP "Install-WingetBootstrap.ps1"
-        $installWingetScript | Out-File -FilePath $tempWingetPs1 -Encoding UTF8
-        Start-Process powershell.exe -ArgumentList "-NoExit", "-ExecutionPolicy Bypass", "-File `"$tempWingetPs1`"" -Wait
+        $installWingetScript = "$BootstrapWingetCode`r`n`$null = Ensure-WingetInstalled`r`nWrite-Host 'You may now close this window.' -ForegroundColor Green"
+        $tempWingetPs1 = Join-Path $env:TEMP ("Install-WingetBootstrap_{0}.ps1" -f [guid]::NewGuid().ToString('N'))
+        Set-Content -Path $tempWingetPs1 -Value $installWingetScript -Encoding UTF8
+        Start-Process powershell.exe -ArgumentList @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$tempWingetPs1`"") -Wait
+        Remove-Item -Path $tempWingetPs1 -Force -ErrorAction SilentlyContinue
+
+        # Let this GUI process (and its background scan) find the newly installed winget
+        $wingetAppsDir = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps"
+        if (($env:PATH -split ';') -notcontains $wingetAppsDir) { $env:PATH += ";$wingetAppsDir" }
     }
 }
 
@@ -393,12 +418,47 @@ $PresetProfiles = @{
         "9PG2DK419DRG",
         "9PMMSR1CGPWG"
     )
+    "SecurityNet" = @(
+        "Bitwarden.Bitwarden",
+        "KeePassXCTeam.KeePassXC",
+        "ente-io.auth-desktop",
+        "IDRIX.VeraCrypt",
+        "Tailscale.Tailscale",
+        "WireGuard.WireGuard",
+        "RustDesk.RustDesk",
+        "Famatech.AdvancedIPScanner"
+    )
 }
 
 # Build Lookup Dictionary for Known Metadata
 $CatalogLookup = @{}
 foreach ($item in $DefaultCatalog) {
     $CatalogLookup[$item.Id.ToLower()] = $item
+}
+
+# ==============================================================================
+# SAFETY HELPERS FOR GENERATED SCRIPTS
+# ==============================================================================
+# Package IDs that are safe to place in a generated script (winget, msstore, pip, choco, scoop).
+# Allows IDs such as "Notepad++.Notepad++", "Microsoft.VCRedist.2015+.x64", "9NQ7512CXL7T".
+$Script:SafeIdPattern = '^[A-Za-z0-9][A-Za-z0-9._+\-]*$'
+
+function Test-PackageIdSafe {
+    <#
+    .SYNOPSIS
+    Return $true when a package ID only uses characters that are safe in a generated script.
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Id)
+    return (-not [string]::IsNullOrWhiteSpace($Id)) -and ($Id -match $Script:SafeIdPattern)
+}
+
+function ConvertTo-PsSingleQuoted {
+    <#
+    .SYNOPSIS
+    Turn any text into a PowerShell single-quoted string literal ("Thio's" -> 'Thio''s').
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    return "'" + ([string]$Text -replace "'", "''") + "'"
 }
 
 # Active ObservableCollection for Live UI Binding
@@ -451,6 +511,8 @@ function New-AppViewModel {
         }
     }
 
+    if ([string]::IsNullOrWhiteSpace($Name)) { $Name = $Id }
+
     return [PSCustomObject]@{
         Id            = $Id
         Name          = $Name
@@ -478,48 +540,131 @@ function Get-InstallScriptContent {
         [switch]$Silent
     )
 
-    $lines = @(
-        "# Generated by $ScriptName v$ScriptVersion on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
-        "# Selected Packages: $($SelectedList.Count)",
-        "",
-        $BootstrapWingetCode,
-        "",
-        "if (-not (Ensure-WingetInstalled)) {",
-        "    Write-Host 'Aborting installation because winget is unavailable.' -ForegroundColor Red",
-        "    exit 1",
-        "}",
-        ""
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("# Generated by $ScriptName v$ScriptVersion on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
+    $lines.Add("# Selected Packages: $($SelectedList.Count)")
+    $lines.Add("")
+    $lines.Add('$ErrorActionPreference = ''Continue''')
+    $lines.Add('$ProgressPreference = ''SilentlyContinue''')
+    $lines.Add('$logPath = Join-Path $env:TEMP ("BatchInstall_{0}.log" -f (Get-Date -Format ''yyyyMMdd_HHmmss''))')
+    $lines.Add('try { Start-Transcript -Path $logPath -Append | Out-Null } catch {}')
+    $lines.Add("")
+    $lines.Add($BootstrapWingetCode)
+    $lines.Add("")
+    $lines.Add('if (-not (Ensure-WingetInstalled)) {')
+    $lines.Add('    Write-Host ''Aborting installation because winget is unavailable.'' -ForegroundColor Red')
+    $lines.Add('    try { Stop-Transcript | Out-Null } catch {}')
+    $lines.Add('    exit 1')
+    $lines.Add('}')
+    $lines.Add("")
+    $lines.Add(@'
+$results = New-Object System.Collections.Generic.List[object]
+
+# winget exit codes treated as success
+# https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md
+$wingetOkCodes = @{}
+$wingetOkCodes[0]           = 'Installed'
+$wingetOkCodes[-1978335189] = 'Already up to date'          # 0x8A15002B UPDATE_NOT_APPLICABLE
+$wingetOkCodes[-1978335135] = 'Already installed'           # 0x8A150061 PACKAGE_ALREADY_INSTALLED
+$wingetOkCodes[-1978334963] = 'Already installed'           # 0x8A15010D INSTALL_ALREADY_INSTALLED
+$wingetOkCodes[-1978334967] = 'Installed (restart needed)'  # 0x8A150109 INSTALL_REBOOT_REQUIRED_TO_FINISH
+
+function Update-SessionPath {
+    # Reload PATH so tools installed earlier in this run (for example Python) can be found
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $user    = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = (@($machine, $user) | Where-Object { $_ }) -join ';'
+    $appsDir = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+    if (($env:Path -split ';') -notcontains $appsDir) { $env:Path += ";$appsDir" }
+}
+
+function Invoke-Pip {
+    param([string[]]$PipArgs)
+    $py = Get-Command py.exe -ErrorAction SilentlyContinue
+    $python = Get-Command python.exe -ErrorAction SilentlyContinue |
+        Where-Object { $_.Source -notlike '*\WindowsApps\*' } |   # skip the Store alias stub
+        Select-Object -First 1
+    if ($py)         { & $py.Source -m pip @PipArgs }
+    elseif ($python) { & $python.Source -m pip @PipArgs }
+    else { throw 'Python was not found (py.exe or python.exe). Install Python first.' }
+}
+
+function Write-StepHeader {
+    param([string]$Name, [string]$Id)
+    Write-Host '==========================================' -ForegroundColor Cyan
+    Write-Host ('Installing: {0} ({1})' -f $Name, $Id) -ForegroundColor Yellow
+}
+
+function Add-StepResult {
+    param(
+        [string]$Name,
+        [string]$Id,
+        [AllowNull()]$Code,
+        [switch]$IsWinget
     )
+    $c = if ($null -eq $Code) { 0 } else { [int]$Code }
+    if ($IsWinget -and $wingetOkCodes.ContainsKey($c)) { $status = $wingetOkCodes[$c]; $ok = $true }
+    elseif ($c -eq 0) { $status = 'Installed'; $ok = $true }
+    else { $status = ('Failed (exit {0} / 0x{1:X8})' -f $c, $c); $ok = $false }
 
-    foreach ($app in $SelectedList) {
-        $lines += "Write-Host '==========================================' -ForegroundColor Cyan"
-        $lines += "Write-Host 'Installing: $($app.Name) ($($app.Id))' -ForegroundColor Yellow"
+    $color = if ($ok) { 'Green' } else { 'Red' }
+    Write-Host ('    -> {0}' -f $status) -ForegroundColor $color
+    $results.Add([PSCustomObject]@{ Name = $Name; Id = $Id; Result = $status; Ok = $ok })
+}
+'@)
+    $lines.Add("")
 
-        $mgr = $app.Manager.ToLower()
-        $src = $app.Source.ToLower()
+    # winget / msstore packages first, so pip, choco and scoop can use tools installed by winget
+    $ordered = @($SelectedList | Where-Object { ([string]$_.Manager).ToLower() -eq 'winget' }) +
+               @($SelectedList | Where-Object { ([string]$_.Manager).ToLower() -ne 'winget' })
 
-        if ($mgr -eq "pip") {
-            $lines += "pip install $($app.Id)"
+    foreach ($app in $ordered) {
+        if (-not (Test-PackageIdSafe $app.Id)) {
+            $lines.Add("Write-Host $(ConvertTo-PsSingleQuoted ('Skipped package with unsafe ID: ' + $app.Id)) -ForegroundColor Red")
+            $lines.Add("")
+            continue
         }
-        elseif ($mgr -eq "choco" -or $mgr -eq "chocolatey") {
-            $silentFlag = if ($Silent) { " -y" } else { "" }
-            $lines += "choco install $($app.Id)$silentFlag"
-        }
-        elseif ($mgr -eq "scoop") {
-            $lines += "scoop install $($app.Id)"
-        }
-        elseif ($src -eq "msstore") {
-            $silentFlag = if ($Silent) { " --silent" } else { "" }
-            $lines += "winget install --id `"$($app.Id)`" --source msstore$silentFlag --accept-package-agreements --accept-source-agreements"
+
+        $nameLit = ConvertTo-PsSingleQuoted $app.Name
+        $idLit   = ConvertTo-PsSingleQuoted $app.Id
+        $mgr = ([string]$app.Manager).ToLower()
+        $src = ([string]$app.Source).ToLower()
+
+        $lines.Add("Write-StepHeader -Name $nameLit -Id $idLit")
+        if ($mgr -eq "pip" -or $mgr -eq "choco" -or $mgr -eq "chocolatey" -or $mgr -eq "scoop") {
+            $command = switch ($mgr) {
+                "pip"   { "Invoke-Pip -PipArgs @('install', '--upgrade', '--disable-pip-version-check', $idLit)" }
+                "scoop" { "scoop install $idLit" }
+                default { if ($Silent) { "choco install $idLit -y" } else { "choco install $idLit" } }
+            }
+            $lines.Add('$stepCode = 0')
+            $lines.Add("try { Update-SessionPath; `$global:LASTEXITCODE = 0; $command; `$stepCode = `$LASTEXITCODE }")
+            $lines.Add("catch { Write-Host ('    [X] ' + `$_.Exception.Message) -ForegroundColor Red; `$stepCode = -1 }")
+            $lines.Add("Add-StepResult -Name $nameLit -Id $idLit -Code `$stepCode")
         }
         else {
-            $silentFlag = if ($Silent) { " --silent" } else { "" }
-            $lines += "winget install --id `"$($app.Id)`" -e --source winget$silentFlag --accept-package-agreements --accept-source-agreements"
+            # winget runs as a top-level statement so its progress bar draws straight to the console
+            $sourceName = if ($src -eq "msstore") { "msstore" } else { "winget" }
+            $silentFlag = if ($Silent) { " --silent --disable-interactivity" } else { "" }
+            $lines.Add('$global:LASTEXITCODE = 0')
+            $lines.Add("winget install --id $idLit --exact --source $sourceName$silentFlag --accept-package-agreements --accept-source-agreements")
+            $lines.Add("Add-StepResult -Name $nameLit -Id $idLit -Code `$LASTEXITCODE -IsWinget")
         }
-        $lines += ""
+        $lines.Add("")
     }
 
-    $lines += "Write-Host 'All installation tasks finished!' -ForegroundColor Green"
+    $lines.Add(@'
+Write-Host ''
+Write-Host '================ SUMMARY ================' -ForegroundColor Cyan
+$results | Format-Table Name, Id, Result -AutoSize | Out-String -Width 220 | Write-Host
+$failed = @($results | Where-Object { -not $_.Ok })
+if ($failed.Count -gt 0) {
+    Write-Host ('{0} of {1} package(s) failed. Log: {2}' -f $failed.Count, $results.Count, $logPath) -ForegroundColor Red
+} else {
+    Write-Host ('All {0} package(s) finished successfully. Log: {1}' -f $results.Count, $logPath) -ForegroundColor Green
+}
+try { Stop-Transcript | Out-Null } catch {}
+'@)
     return ($lines -join "`r`n")
 }
 
@@ -716,7 +861,7 @@ $BtnPresetSecurity      = $Window.FindName("BtnPresetSecurity")
 $ChkSkipInstalledPreset = $Window.FindName("ChkSkipInstalledPreset")
 
 # Initialize Status Filter Dropdown
-$CmbStatus.ItemsSource = @("All Statuses", "Not Installed", "Installed")
+$CmbStatus.ItemsSource = @("All Statuses", "Not Installed", "Installed", "Unknown")
 $CmbStatus.SelectedIndex = 0
 
 # Rebuild Dropdown Lists Dynamically
@@ -766,21 +911,65 @@ function Start-InstalledAppsScan {
 
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({
-        $installedOutput = ""
-        try {
-            if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
-                $installedOutput += (& winget list --accept-source-agreements 2>$null | Out-String)
-            }
-        } catch {}
+        param([string]$AppsDir)
 
-        try {
-            if (Get-Command pip -ErrorAction SilentlyContinue) {
-                $installedOutput += "`n" + (& pip list --format=freeze 2>$null | Out-String)
-            }
-        } catch {}
+        $result = [PSCustomObject]@{
+            WingetAvailable = $false
+            PipAvailable    = $false
+            Ids             = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            ListText        = ""
+        }
 
-        return $installedOutput.ToLower()
+        # --- winget: "winget export" gives exact IDs; "winget list" truncates long IDs when redirected
+        $wingetCmd  = Get-Command winget.exe -ErrorAction SilentlyContinue
+        $wingetPath = if ($wingetCmd) { $wingetCmd.Source }
+                      elseif (Test-Path (Join-Path $AppsDir "winget.exe")) { Join-Path $AppsDir "winget.exe" }
+                      else { $null }
+
+        if ($wingetPath) {
+            $result.WingetAvailable = $true
+            $exportFile = Join-Path $env:TEMP ("winget_export_{0}.json" -f [guid]::NewGuid().ToString('N'))
+            try {
+                & $wingetPath export -o $exportFile --accept-source-agreements --disable-interactivity 2>&1 | Out-Null
+                if (Test-Path $exportFile) {
+                    $json = Get-Content -Path $exportFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                    foreach ($source in @($json.Sources)) {
+                        foreach ($pkg in @($source.Packages)) {
+                            if ($pkg.PackageIdentifier) { [void]$result.Ids.Add([string]$pkg.PackageIdentifier) }
+                        }
+                    }
+                }
+            } catch {}
+            finally { Remove-Item -Path $exportFile -Force -ErrorAction SilentlyContinue }
+
+            # Fallback when export fails (offline source, old winget): keep the raw list text
+            if ($result.Ids.Count -eq 0) {
+                try { $result.ListText = (& $wingetPath list --accept-source-agreements --disable-interactivity 2>$null | Out-String) } catch {}
+            }
+        }
+
+        # --- pip: py launcher first; skip the WindowsApps python.exe stub, which opens the Store
+        $pyCmd     = Get-Command py.exe -ErrorAction SilentlyContinue
+        $pythonCmd = Get-Command python.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1
+        $pythonExe = if ($pyCmd) { $pyCmd.Source } elseif ($pythonCmd) { $pythonCmd.Source } else { $null }
+        if ($pythonExe) {
+            try {
+                $pipJson = (& $pythonExe -m pip list --format=json --disable-pip-version-check 2>$null | Out-String)
+                if (-not [string]::IsNullOrWhiteSpace($pipJson)) {
+                    $result.PipAvailable = $true
+                    foreach ($pkg in @($pipJson | ConvertFrom-Json)) {
+                        $n = [string]$pkg.name
+                        [void]$result.Ids.Add($n)
+                        [void]$result.Ids.Add(($n -replace '_', '-'))
+                    }
+                }
+            } catch {}
+        }
+
+        return $result
     })
+    [void]$ps.AddArgument((Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps"))
 
     $Script:ScanRunspace = $ps
     $Script:ScanAsyncResult = $ps.BeginInvoke()
@@ -790,9 +979,9 @@ function Start-InstalledAppsScan {
     $timer.Add_Tick({
         if ($Script:ScanAsyncResult.IsCompleted) {
             $this.Stop()
-            $rawBlob = ""
+            $scan = $null
             try {
-                $rawBlob = $Script:ScanRunspace.EndInvoke($Script:ScanAsyncResult) | Out-String
+                $scan = $Script:ScanRunspace.EndInvoke($Script:ScanAsyncResult) | Select-Object -First 1
             } catch {}
             finally {
                 $Script:ScanRunspace.Dispose()
@@ -800,14 +989,23 @@ function Start-InstalledAppsScan {
             }
 
             foreach ($app in $Apps) {
-                $idEscaped = [regex]::Escape($app.Id.ToLower())
-                $isFound = $false
+                $mgr = ([string]$app.Manager).ToLower()
+                $canCheck = if ($null -eq $scan) { $false }
+                            elseif ($mgr -eq 'pip') { $scan.PipAvailable }
+                            elseif ($mgr -in @('choco', 'chocolatey', 'scoop')) { $false }
+                            else { $scan.WingetAvailable }
 
-                if (-not [string]::IsNullOrWhiteSpace($rawBlob)) {
-                    # Match exact token boundaries around Package ID in winget/pip output
-                    if ($rawBlob -match "(?m)(?:^|\s)$idEscaped(?:$|\s|==)") {
-                        $isFound = $true
-                    }
+                if (-not $canCheck) {
+                    # Do not claim "Not Installed" when the package manager could not be asked
+                    $app.InstallStatus = "Unknown"
+                    $app.StatusColor   = "#B45309"
+                    continue
+                }
+
+                $isFound = $scan.Ids.Contains([string]$app.Id)
+                if (-not $isFound -and -not [string]::IsNullOrWhiteSpace($scan.ListText)) {
+                    $idEscaped = [regex]::Escape([string]$app.Id)
+                    $isFound = $scan.ListText -match "(?im)(?:^|\s)$idEscaped(?:$|\s)"
                 }
 
                 if ($isFound) {
@@ -841,6 +1039,15 @@ function Invoke-PresetSelection {
     if (-not $targetIds) { return }
 
     $skipInstalled = [bool]$ChkSkipInstalledPreset.IsChecked
+    if ($skipInstalled -and @($Apps | Where-Object { $_.InstallStatus -eq "Checking..." }).Count -gt 0) {
+        [System.Windows.MessageBox]::Show(
+            "Still checking which apps are installed. Please try the preset again when the scan finishes.",
+            "Scan In Progress",
+            [System.Windows.MessageBoxButton]::OK,
+            [System.Windows.MessageBoxImage]::Information
+        ) | Out-Null
+        return
+    }
     $lookupSet = @{}
     foreach ($id in $targetIds) { $lookupSet[$id.ToLower()] = $true }
 
@@ -982,17 +1189,17 @@ Version: $ScriptVersion ($ScriptReleaseDate)
 Runtime: PowerShell $($PSVersionTable.PSVersion.ToString()) (WPF)
 
 Environment & Catalog Summary:
-• winget Status: $wingetStatus
-• Total Catalog Packages: $($Apps.Count) apps across $groupCount groups
-• Detected on System: $installedCount installed
-• Currently Selected: $selectedCount app(s)
+- winget Status: $wingetStatus
+- Total Catalog Packages: $($Apps.Count) apps across $groupCount groups
+- Detected on System: $installedCount installed
+- Currently Selected: $selectedCount app(s)
 
 Capabilities:
-• Live system installation detection (winget & pip)
-• One-click curated preset profiles (Fresh Windows, Dev, Media, Security)
-• Multi-criteria filtering (Keyword, Group, Tag, Install Status)
-• Automatic winget detection & GitHub/MSIX bootstrap installer
-• Dynamic UniGetUI v3 JSON import & standalone .ps1 script export
+- Live system installation detection (winget & pip)
+- One-click curated preset profiles (Fresh Windows, Dev, Media, Security)
+- Multi-criteria filtering (Keyword, Group, Tag, Install Status)
+- Automatic winget detection & GitHub/MSIX bootstrap installer
+- Dynamic UniGetUI v3 JSON import & standalone .ps1 script export
 "@
 
     [System.Windows.MessageBox]::Show(
@@ -1016,8 +1223,29 @@ $BtnImport.Add_Click({
                 throw "The selected JSON file does not contain a valid 'packages' array."
             }
 
+            # Validate every entry BEFORE touching the current list
+            $parsed  = New-Object System.Collections.Generic.List[object]
+            $skipped = New-Object System.Collections.Generic.List[string]
+            foreach ($pkg in @($rawJson.packages)) {
+                $pkgId = [string]$pkg.Id
+                if (-not (Test-PackageIdSafe $pkgId)) {
+                    $skipped.Add($(if ([string]::IsNullOrWhiteSpace($pkgId)) { "<missing Id>" } else { $pkgId }))
+                    continue
+                }
+                $parsed.Add([PSCustomObject]@{
+                    Id      = $pkgId
+                    Name    = [string]$pkg.Name
+                    Version = $(if ($pkg.Version) { [string]$pkg.Version } else { "Unknown" })
+                    Manager = $(if ($pkg.ManagerName) { [string]$pkg.ManagerName } else { "winget" })
+                    Source  = $(if ($pkg.Source) { [string]$pkg.Source } else { "winget" })
+                })
+            }
+            if ($parsed.Count -eq 0) {
+                throw "No package in the file has a usable Id ($($skipped.Count) skipped)."
+            }
+
             $modeChoice = [System.Windows.MessageBox]::Show(
-                "Found $($rawJson.packages.Count) package(s) in JSON.`n`n• Click YES to REPLACE the current list (and auto-select imported apps).`n• Click NO to MERGE new packages into the current list.`n• Click CANCEL to abort.",
+                "Found $($parsed.Count) valid package(s) in JSON ($($skipped.Count) skipped).`n`n- Click YES to REPLACE the current list (and auto-select imported apps).`n- Click NO to MERGE new packages into the current list.`n- Click CANCEL to abort.",
                 "Import Mode",
                 [System.Windows.MessageBoxButton]::YesNoCancel,
                 [System.Windows.MessageBoxImage]::Question
@@ -1027,28 +1255,24 @@ $BtnImport.Add_Click({
 
             if ($modeChoice -eq [System.Windows.MessageBoxResult]::Yes) {
                 $Apps.Clear()
-                foreach ($pkg in $rawJson.packages) {
-                    $mgr = if ($pkg.ManagerName) { $pkg.ManagerName } else { "winget" }
-                    $src = if ($pkg.Source) { $pkg.Source } else { "winget" }
-                    $ver = if ($pkg.Version) { $pkg.Version } else { "Unknown" }
-                    $Apps.Add((New-AppViewModel -Id $pkg.Id -Name $pkg.Name -Version $ver -Manager $mgr -Source $src -IsSelected $true))
+                foreach ($p in $parsed) {
+                    $Apps.Add((New-AppViewModel -Id $p.Id -Name $p.Name -Version $p.Version -Manager $p.Manager -Source $p.Source -IsSelected $true))
                 }
             }
             elseif ($modeChoice -eq [System.Windows.MessageBoxResult]::No) {
                 $existingIds = @{}
                 foreach ($existing in $Apps) { $existingIds[$existing.Id.ToLower()] = $existing }
 
-                foreach ($pkg in $rawJson.packages) {
-                    $key = $pkg.Id.ToLower()
+                foreach ($p in $parsed) {
+                    $key = $p.Id.ToLower()
                     if ($existingIds.ContainsKey($key)) {
                         $existingIds[$key].IsSelected = $true
-                        if ($pkg.Version) { $existingIds[$key].Version = $pkg.Version }
+                        if ($p.Version -ne "Unknown") { $existingIds[$key].Version = $p.Version }
                     }
                     else {
-                        $mgr = if ($pkg.ManagerName) { $pkg.ManagerName } else { "winget" }
-                        $src = if ($pkg.Source) { $pkg.Source } else { "winget" }
-                        $ver = if ($pkg.Version) { $pkg.Version } else { "Unknown" }
-                        $Apps.Add((New-AppViewModel -Id $pkg.Id -Name $pkg.Name -Version $ver -Manager $mgr -Source $src -IsSelected $true))
+                        $newApp = New-AppViewModel -Id $p.Id -Name $p.Name -Version $p.Version -Manager $p.Manager -Source $p.Source -IsSelected $true
+                        $Apps.Add($newApp)
+                        $existingIds[$key] = $newApp   # handles duplicate IDs inside the same file
                     }
                 }
             }
@@ -1058,6 +1282,16 @@ $BtnImport.Add_Click({
             $GridApps.Items.Refresh()
             Update-Status
             Start-InstalledAppsScan
+
+            if ($skipped.Count -gt 0) {
+                $preview = ($skipped | Select-Object -First 10) -join "`n"
+                [System.Windows.MessageBox]::Show(
+                    "$($skipped.Count) package(s) were skipped because their Id is missing or contains characters that are not allowed:`n`n$preview",
+                    "Some Packages Skipped",
+                    [System.Windows.MessageBoxButton]::OK,
+                    [System.Windows.MessageBoxImage]::Warning
+                ) | Out-Null
+            }
         }
         catch {
             [System.Windows.MessageBox]::Show(
@@ -1131,10 +1365,10 @@ $BtnInstall.Add_Click({
 
     if ($confirm -eq [System.Windows.MessageBoxResult]::Yes) {
         $scriptContent = Get-InstallScriptContent -SelectedList $selectedApps
-        $tempScript = Join-Path $env:TEMP "Run-BatchInstall.ps1"
+        $tempScript = Join-Path $env:TEMP ("Run-BatchInstall_{0}.ps1" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
         $scriptContent | Out-File -FilePath $tempScript -Encoding UTF8
 
-        Start-Process powershell.exe -ArgumentList "-NoExit", "-ExecutionPolicy Bypass", "-File `"$tempScript`""
+        Start-Process powershell.exe -ArgumentList @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$tempScript`"")
     }
 })
 
