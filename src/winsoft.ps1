@@ -1,10 +1,12 @@
 <#
 .SYNOPSIS
-Windows Software Batch Installer v2.0.0 - single-file edition for irm | iex.
+Windows Software Batch Installer v2.1.0 - single-file edition for irm | iex.
 
 .DESCRIPTION
-Pick apps in a GUI and install them with winget, pip, choco or scoop. Everything is in
+Pick apps in a GUI and install them with winget, pip, Chocolatey or Scoop. Everything is in
 this one file, including the app catalog, so it can run straight from a URL.
+The GUI can install winget, Chocolatey and Scoop themselves, and the install script sets up
+Chocolatey or Scoop by itself when a ticked app needs it.
 
 Run it (Windows PowerShell 5.1, normal window, not elevated):
 
@@ -55,7 +57,7 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 # ==============================================================================
 
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "2.0.0"
+$ScriptVersion     = "2.1.0"
 $ScriptReleaseDate = "2026-12-11"
 $ScriptAuthor      = "Nam Hoang"
 
@@ -72,7 +74,8 @@ function Test-PackageIdSafe {
     param([AllowNull()][AllowEmptyString()][string]$Id)
 
     # Allows "Notepad++.Notepad++", "Microsoft.VCRedist.2015+.x64", "9NQ7512CXL7T", "1.2.3-beta+4"
-    return (-not [string]::IsNullOrWhiteSpace($Id)) -and ($Id -match '^[A-Za-z0-9][A-Za-z0-9._+\-]*$')
+    # and one "/" for Scoop's "bucket/app" form, for example "extras/vscode"
+    return (-not [string]::IsNullOrWhiteSpace($Id)) -and ($Id -match '^[A-Za-z0-9][A-Za-z0-9._+\-]*(/[A-Za-z0-9][A-Za-z0-9._+\-]*)?$')
 }
 
 function ConvertTo-PsSingleQuoted {
@@ -203,7 +206,7 @@ function Read-AppCatalog {
 }
 
 # ==============================================================================
-# Bootstrap.ps1 - find or install winget
+# Bootstrap.ps1 - find or install winget, Chocolatey and Scoop
 # Ensure-WingetInstalled is also copied, as text, into every generated install
 # script, so it must not call any other function from this project.
 # ==============================================================================
@@ -349,6 +352,128 @@ function Test-WingetAvailable {
     return [bool](Get-WingetPath)
 }
 
+function Get-ChocoRoot {
+    # Chocolatey's install folder (machine setting first, then this session, then the default)
+    $root = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
+    if ([string]::IsNullOrWhiteSpace($root)) { $root = $env:ChocolateyInstall }
+    if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:ProgramData 'chocolatey' }
+    return $root
+}
+
+function Test-ChocoAvailable {
+    if (Get-Command choco.exe -ErrorAction SilentlyContinue) { return $true }
+    return (Test-Path -LiteralPath (Join-Path (Get-ChocoRoot) 'bin\choco.exe'))
+}
+
+function Get-ScoopRoot {
+    $root = [Environment]::GetEnvironmentVariable('SCOOP', 'User')
+    if ([string]::IsNullOrWhiteSpace($root)) { $root = $env:SCOOP }
+    if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:USERPROFILE 'scoop' }
+    return $root
+}
+
+function Test-ScoopAvailable {
+    if (Get-Command scoop -ErrorAction SilentlyContinue) { return $true }
+    return (Test-Path -LiteralPath (Join-Path (Get-ScoopRoot) 'shims\scoop.ps1'))
+}
+
+function Ensure-ChocoInstalled {
+    <#
+    .SYNOPSIS
+    Install Chocolatey if it is missing. Must run in an administrator PowerShell.
+    Returns $true when choco.exe can be used in this session.
+    #>
+    $root = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
+    if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:ProgramData 'chocolatey' }
+    $chocoExe = Join-Path $root 'bin\choco.exe'
+
+    if (-not (Test-Path -LiteralPath $chocoExe) -and -not (Get-Command choco.exe -ErrorAction SilentlyContinue)) {
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $isAdmin) {
+            Write-Host 'Chocolatey can only be installed from an administrator PowerShell.' -ForegroundColor Red
+            return $false
+        }
+        Write-Host 'Chocolatey is not installed. Installing it from community.chocolatey.org ...' -ForegroundColor Yellow
+        # Chocolatey's documented install command, run in a child process so the installer can never close this window
+        $installCmd = "Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))"
+        $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($installCmd))
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded
+
+        $root = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
+        if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:ProgramData 'chocolatey' }
+        $chocoExe = Join-Path $root 'bin\choco.exe'
+        if (-not (Test-Path -LiteralPath $chocoExe)) {
+            Write-Host 'Chocolatey did not install. See the messages above.' -ForegroundColor Red
+            return $false
+        }
+        Write-Host 'Chocolatey installed.' -ForegroundColor Green
+    }
+
+    $env:ChocolateyInstall = $root
+    $bin = Join-Path $root 'bin'
+    if (($env:Path -split ';') -notcontains $bin) { $env:Path += ";$bin" }
+    return $true
+}
+
+function Ensure-ScoopInstalled {
+    <#
+    .SYNOPSIS
+    Install Scoop for the current user if it is missing. Run it in a normal (not elevated)
+    PowerShell when you can; in an administrator window it uses Scoop's -RunAsAdmin option.
+    Returns $true when the scoop command can be used in this session.
+    #>
+    $root = [Environment]::GetEnvironmentVariable('SCOOP', 'User')
+    if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:USERPROFILE 'scoop' }
+    $shims = Join-Path $root 'shims'
+
+    if (-not (Test-Path -LiteralPath (Join-Path $shims 'scoop.ps1')) -and -not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+        Write-Host 'Scoop is not installed. Installing it for this user from get.scoop.sh ...' -ForegroundColor Yellow
+
+        # Scoop's commands are PowerShell scripts, so later windows need local scripts allowed.
+        # Scoop documents RemoteSigned for the current user. A company Group Policy can still override it.
+        $cu = [string](Get-ExecutionPolicy -Scope CurrentUser)
+        $lm = [string](Get-ExecutionPolicy -Scope LocalMachine)
+        if (@('Restricted', 'AllSigned') -contains $cu -or ($cu -eq 'Undefined' -and @('Restricted', 'AllSigned', 'Undefined') -contains $lm)) {
+            try { Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force -ErrorAction Stop } catch {}
+            if ([string](Get-ExecutionPolicy -Scope CurrentUser) -eq 'RemoteSigned') {
+                Write-Host 'Set the PowerShell execution policy to RemoteSigned for this user, as Scoop needs.' -ForegroundColor Gray
+            }
+            else {
+                Write-Host 'Could not set the execution policy to RemoteSigned; scoop may not run in new windows.' -ForegroundColor Yellow
+            }
+        }
+
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        $tls = '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; '
+        $installCmd = if ($isAdmin) {
+            Write-Host 'This window runs as administrator, so Scoop is installed with -RunAsAdmin.' -ForegroundColor Yellow
+            $tls + '& ([scriptblock]::Create((Invoke-RestMethod -Uri https://get.scoop.sh))) -RunAsAdmin'
+        } else {
+            $tls + 'Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression'
+        }
+        # Child process, so the installer can never close this window
+        $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($installCmd))
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded
+
+        $root = [Environment]::GetEnvironmentVariable('SCOOP', 'User')
+        if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:USERPROFILE 'scoop' }
+        $shims = Join-Path $root 'shims'
+        if (-not (Test-Path -LiteralPath (Join-Path $shims 'scoop.ps1'))) {
+            Write-Host 'Scoop did not install. See the messages above.' -ForegroundColor Red
+            return $false
+        }
+        Write-Host 'Scoop installed.' -ForegroundColor Green
+    }
+
+    if (Test-Path -LiteralPath $shims) {
+        if (($env:Path -split ';') -notcontains $shims) { $env:Path += ";$shims" }
+    }
+    return $true
+}
+
+$BootstrapChocoCode = "function Ensure-ChocoInstalled {`r`n$(${function:Ensure-ChocoInstalled})`r`n}"
+$BootstrapScoopCode = "function Ensure-ScoopInstalled {`r`n$(${function:Ensure-ScoopInstalled})`r`n}"
+
 # ==============================================================================
 # ScriptGen.ps1 - build standalone install scripts
 # Needs Common.ps1 and Bootstrap.ps1 to be dot-sourced first.
@@ -363,7 +488,7 @@ function Get-InstallScriptContent {
     Objects with Id, Name, Manager, Source and optional PinVersion.
 
     .PARAMETER Silent
-    Add --silent / --disable-interactivity (winget) and -y (choco).
+    Add --silent / --disable-interactivity to winget.
     #>
     [OutputType([string])]
     param(
@@ -371,26 +496,31 @@ function Get-InstallScriptContent {
         [switch]$Silent
     )
 
+    $pipApps    = @($SelectedList | Where-Object { ([string]$_.Manager).ToLower() -eq 'pip' })
+    $chocoApps  = @($SelectedList | Where-Object { @('choco', 'chocolatey') -contains ([string]$_.Manager).ToLower() })
+    $scoopApps  = @($SelectedList | Where-Object { ([string]$_.Manager).ToLower() -eq 'scoop' })
+    $wingetApps = @($SelectedList | Where-Object { @('pip', 'choco', 'chocolatey', 'scoop') -notcontains ([string]$_.Manager).ToLower() })
+
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add("# Generated by $ScriptName v$ScriptVersion on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
-    $lines.Add("# Selected Packages: $($SelectedList.Count)")
+    $lines.Add("# Selected Packages: $($SelectedList.Count) (winget $($wingetApps.Count), pip $($pipApps.Count), Chocolatey $($chocoApps.Count), Scoop $($scoopApps.Count))")
     $lines.Add("#")
     $lines.Add("# Run in a normal PowerShell window: installers that need admin rights ask for it themselves,")
     $lines.Add("# and per-user apps install for the signed-in user. To run everything elevated instead, start")
     $lines.Add("# PowerShell with 'Run as administrator'. Per-user apps then go to the admin account.")
+    if ($chocoApps.Count -gt 0) {
+        $lines.Add("# Chocolatey apps install in one administrator window (one admin prompt). Chocolatey itself")
+        $lines.Add("# is installed first if it is missing.")
+    }
+    if ($scoopApps.Count -gt 0) {
+        $lines.Add("# Scoop apps install for the current user. Scoop itself is installed first if it is missing.")
+    }
     $lines.Add("")
     $lines.Add('$ErrorActionPreference = ''Continue''')
     $lines.Add('$ProgressPreference = ''SilentlyContinue''')
-    $lines.Add('$logPath = Join-Path $env:TEMP ("BatchInstall_{0}.log" -f (Get-Date -Format ''yyyyMMdd_HHmmss''))')
+    $lines.Add('$runStamp = Get-Date -Format ''yyyyMMdd_HHmmss''')
+    $lines.Add('$logPath = Join-Path $env:TEMP ("BatchInstall_{0}.log" -f $runStamp)')
     $lines.Add('try { Start-Transcript -Path $logPath -Append | Out-Null } catch {}')
-    $lines.Add("")
-    $lines.Add($BootstrapWingetCode)
-    $lines.Add("")
-    $lines.Add('if (-not (Ensure-WingetInstalled)) {')
-    $lines.Add('    Write-Host ''Aborting installation because winget is unavailable.'' -ForegroundColor Red')
-    $lines.Add('    try { Stop-Transcript | Out-Null } catch {}')
-    $lines.Add('    exit 1')
-    $lines.Add('}')
     $lines.Add("")
     $lines.Add(@'
 $results = New-Object System.Collections.Generic.List[object]
@@ -403,6 +533,12 @@ $wingetOkCodes[-1978335189] = 'Already up to date'          # 0x8A15002B UPDATE_
 $wingetOkCodes[-1978335135] = 'Already installed'           # 0x8A150061 PACKAGE_ALREADY_INSTALLED
 $wingetOkCodes[-1978334963] = 'Already installed'           # 0x8A15010D INSTALL_ALREADY_INSTALLED
 $wingetOkCodes[-1978334967] = 'Installed (restart needed)'  # 0x8A150109 INSTALL_REBOOT_REQUIRED_TO_FINISH
+
+# Chocolatey exit codes treated as success
+$chocoOkCodes = @{}
+$chocoOkCodes[0]    = 'Installed'
+$chocoOkCodes[1641] = 'Installed (restart started)'
+$chocoOkCodes[3010] = 'Installed (restart needed)'
 
 function Update-SessionPath {
     # Reload PATH so tools installed earlier in this run (for example Python) can be found
@@ -435,10 +571,14 @@ function Add-StepResult {
         [string]$Name,
         [string]$Id,
         [AllowNull()]$Code,
-        [switch]$IsWinget
+        [switch]$IsWinget,
+        [switch]$IsChoco,
+        [string]$Reason
     )
     $c = if ($null -eq $Code) { 0 } else { [int]$Code }
-    if ($IsWinget -and $wingetOkCodes.ContainsKey($c)) { $status = $wingetOkCodes[$c]; $ok = $true }
+    if ($Reason) { $status = $Reason; $ok = $false }
+    elseif ($IsWinget -and $wingetOkCodes.ContainsKey($c)) { $status = $wingetOkCodes[$c]; $ok = $true }
+    elseif ($IsChoco -and $chocoOkCodes.ContainsKey($c)) { $status = $chocoOkCodes[$c]; $ok = $true }
     elseif ($c -eq 0) { $status = 'Installed'; $ok = $true }
     else { $status = ('Failed (exit {0} / 0x{1:X8})' -f $c, $c); $ok = $false }
 
@@ -449,49 +589,202 @@ function Add-StepResult {
 '@)
     $lines.Add("")
 
-    # winget / msstore packages first, so pip, choco and scoop can use tools installed by winget
-    $ordered = @($SelectedList | Where-Object { ([string]$_.Manager).ToLower() -eq 'winget' }) +
-               @($SelectedList | Where-Object { ([string]$_.Manager).ToLower() -ne 'winget' })
-
-    foreach ($app in $ordered) {
-        if (-not (Test-PackageIdSafe $app.Id)) {
-            $lines.Add("Write-Host $(ConvertTo-PsSingleQuoted ('Skipped package with unsafe ID: ' + $app.Id)) -ForegroundColor Red")
-            $lines.Add("")
-            continue
+    # Skip anything with an unsafe ID before it reaches the script
+    $safe = {
+        param($List)
+        foreach ($app in $List) {
+            if (Test-PackageIdSafe $app.Id) { $app }
+            else { $lines.Add("Write-Host $(ConvertTo-PsSingleQuoted ('Skipped package with unsafe ID: ' + $app.Id)) -ForegroundColor Red") }
         }
+    }
+    $wingetApps = @(& $safe $wingetApps)
+    $pipApps    = @(& $safe $pipApps)
+    $chocoApps  = @(& $safe $chocoApps)
+    $scoopApps  = @(& $safe $scoopApps)
 
-        $nameLit = ConvertTo-PsSingleQuoted $app.Name
-        $idLit   = ConvertTo-PsSingleQuoted $app.Id
-        $mgr = ([string]$app.Manager).ToLower()
-        $src = ([string]$app.Source).ToLower()
-
-        $lines.Add("Write-StepHeader -Name $nameLit -Id $idLit")
-        if ($mgr -eq "pip" -or $mgr -eq "choco" -or $mgr -eq "chocolatey" -or $mgr -eq "scoop") {
-            $command = switch ($mgr) {
-                "pip"   {
-                    $pin = [string]$app.PinVersion
-                    $spec = if ($pin -and (Test-PackageIdSafe $pin)) { ConvertTo-PsSingleQuoted ("{0}=={1}" -f $app.Id, $pin) } else { $idLit }
-                    "Invoke-Pip -PipArgs @('install', '--upgrade', '--disable-pip-version-check', $spec)"
-                }
-                "scoop" { "scoop install $idLit" }
-                default { if ($Silent) { "choco install $idLit -y" } else { "choco install $idLit" } }
-            }
-            $lines.Add('$stepCode = 0')
-            $lines.Add("try { Update-SessionPath; `$global:LASTEXITCODE = 0; $command; `$stepCode = `$LASTEXITCODE }")
-            $lines.Add("catch { Write-Host ('    [X] ' + `$_.Exception.Message) -ForegroundColor Red; `$stepCode = -1 }")
-            $lines.Add("Add-StepResult -Name $nameLit -Id $idLit -Code `$stepCode")
-        }
-        else {
-            # winget runs as a top-level statement so its progress bar draws straight to the console
+    # --- 1. winget / msstore first, so pip, Chocolatey and Scoop can use tools installed by winget
+    if ($wingetApps.Count -gt 0) {
+        $lines.Add('# ---------------- winget ----------------')
+        $lines.Add($BootstrapWingetCode)
+        $lines.Add("")
+        $lines.Add('$wingetReady = Ensure-WingetInstalled')
+        $lines.Add('if (-not $wingetReady) {')
+        $lines.Add('    Write-Host ''winget is not available, so the winget apps in this list are marked as failed.'' -ForegroundColor Red')
+        $lines.Add('    # A function wins over the missing winget.exe, so each winget line below just records a failure')
+        $lines.Add('    function winget { $global:LASTEXITCODE = -1; Write-Host ''    Skipped: winget is not available.'' -ForegroundColor Red }')
+        $lines.Add('}')
+        $lines.Add("")
+        foreach ($app in $wingetApps) {
+            $nameLit = ConvertTo-PsSingleQuoted $app.Name
+            $idLit   = ConvertTo-PsSingleQuoted $app.Id
+            $src = ([string]$app.Source).ToLower()
             $sourceName = if ($src -eq "msstore") { "msstore" } else { "winget" }
             $silentFlag = if ($Silent) { " --silent --disable-interactivity" } else { "" }
-            $lines.Add('$global:LASTEXITCODE = 0')
             $pin = [string]$app.PinVersion
             $versionFlag = if ($pin -and (Test-PackageIdSafe $pin)) { " --version $(ConvertTo-PsSingleQuoted $pin)" } else { "" }
+            $lines.Add("Write-StepHeader -Name $nameLit -Id $idLit")
+            # winget runs as a top-level statement so its progress bar draws straight to the console
+            $lines.Add('$global:LASTEXITCODE = 0')
             $lines.Add("winget install --id $idLit --exact --source $sourceName$versionFlag$silentFlag --accept-package-agreements --accept-source-agreements")
             $lines.Add("Add-StepResult -Name $nameLit -Id $idLit -Code `$LASTEXITCODE -IsWinget")
+            $lines.Add("")
         }
+    }
+
+    # --- 2. pip
+    if ($pipApps.Count -gt 0) {
+        $lines.Add('# ---------------- pip ----------------')
+        foreach ($app in $pipApps) {
+            $nameLit = ConvertTo-PsSingleQuoted $app.Name
+            $idLit   = ConvertTo-PsSingleQuoted $app.Id
+            $pin = [string]$app.PinVersion
+            $spec = if ($pin -and (Test-PackageIdSafe $pin)) { ConvertTo-PsSingleQuoted ("{0}=={1}" -f $app.Id, $pin) } else { $idLit }
+            $lines.Add("Write-StepHeader -Name $nameLit -Id $idLit")
+            $lines.Add('$stepCode = 0')
+            $lines.Add("try { Update-SessionPath; `$global:LASTEXITCODE = 0; Invoke-Pip -PipArgs @('install', '--upgrade', '--disable-pip-version-check', $spec); `$stepCode = `$LASTEXITCODE }")
+            $lines.Add("catch { Write-Host ('    [X] ' + `$_.Exception.Message) -ForegroundColor Red; `$stepCode = -1 }")
+            $lines.Add("Add-StepResult -Name $nameLit -Id $idLit -Code `$stepCode")
+            $lines.Add("")
+        }
+    }
+
+    # --- 3. Chocolatey: needs admin rights, so all Chocolatey apps run in ONE elevated child window
+    if ($chocoApps.Count -gt 0) {
+        $lines.Add('# ---------------- Chocolatey ----------------')
+        $lines.Add('$chocoPackages = @(')
+        foreach ($app in $chocoApps) {
+            $pin = [string]$app.PinVersion
+            $pinLit = if ($pin -and (Test-PackageIdSafe $pin)) { ConvertTo-PsSingleQuoted $pin } else { "''" }
+            $lines.Add("    [PSCustomObject]@{ Name = $(ConvertTo-PsSingleQuoted $app.Name); Id = $(ConvertTo-PsSingleQuoted $app.Id); Version = $pinLit }")
+        }
+        $lines.Add(')')
+        $lines.Add('')
+        $lines.Add('$chocoWorkerCode = @''')
+        # param() has to be the first statement of a script, so it comes before the function
+        $lines.Add('param([string]$ListPath, [string]$ResultPath, [string]$LogPath)')
+        $lines.Add($BootstrapChocoCode)
+        $lines.Add($ChocoWorkerTemplate)
+        $lines.Add('''@')
+        $lines.Add(@'
+
+Write-Host '==========================================' -ForegroundColor Cyan
+Write-Host ('Chocolatey: installing {0} package(s) in an administrator window ...' -f $chocoPackages.Count) -ForegroundColor Yellow
+$chocoDir     = Join-Path $env:TEMP ('BatchInstall_choco_{0}' -f $runStamp)
+$null         = New-Item -ItemType Directory -Path $chocoDir -Force
+$chocoWorker  = Join-Path $chocoDir 'choco-worker.ps1'
+$chocoList    = Join-Path $chocoDir 'packages.json'
+$chocoResults = Join-Path $chocoDir 'results.json'
+$chocoLog     = Join-Path $chocoDir 'choco.log'
+Set-Content -LiteralPath $chocoWorker -Value $chocoWorkerCode -Encoding UTF8
+ConvertTo-Json -InputObject @($chocoPackages) | Set-Content -LiteralPath $chocoList -Encoding UTF8
+
+$chocoArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$chocoWorker`"",
+               '-ListPath', "`"$chocoList`"", '-ResultPath', "`"$chocoResults`"", '-LogPath', "`"$chocoLog`"")
+$isAdminNow = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$chocoStartError = $null
+try {
+    if ($isAdminNow) { Start-Process powershell.exe -ArgumentList $chocoArgs -NoNewWindow -Wait -ErrorAction Stop }
+    else {
+        Write-Host '    Approve the administrator prompt to continue. Progress shows in the new window.' -ForegroundColor Gray
+        Start-Process powershell.exe -ArgumentList $chocoArgs -Verb RunAs -Wait -ErrorAction Stop
+    }
+}
+catch { $chocoStartError = $_.Exception.Message }
+
+$chocoCodes = @{}
+if (Test-Path -LiteralPath $chocoResults) {
+    $parsedResults = Get-Content -LiteralPath $chocoResults -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($r in @($parsedResults)) { if ($r.Id) { $chocoCodes[([string]$r.Id).ToLowerInvariant()] = [int]$r.Code } }
+}
+foreach ($p in $chocoPackages) {
+    Write-StepHeader -Name $p.Name -Id $p.Id
+    $key = $p.Id.ToLowerInvariant()
+    if ($chocoStartError) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason 'Not run: the administrator prompt was cancelled' }
+    elseif (-not $chocoCodes.ContainsKey($key)) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason 'No result: the Chocolatey window closed early' }
+    elseif ($chocoCodes[$key] -eq -2) { Add-StepResult -Name $p.Name -Id $p.Id -Code -2 -Reason 'Not run: Chocolatey could not be installed' }
+    else { Add-StepResult -Name $p.Name -Id $p.Id -Code $chocoCodes[$key] -IsChoco }
+}
+if ($chocoStartError) { Write-Host ('    The Chocolatey window did not start: {0}' -f $chocoStartError) -ForegroundColor Red }
+if (Test-Path -LiteralPath $chocoLog) { Write-Host ('Chocolatey log: {0}' -f $chocoLog) -ForegroundColor Gray }
+'@)
         $lines.Add("")
+    }
+
+    # --- 4. Scoop: runs as the current user
+    if ($scoopApps.Count -gt 0) {
+        $buckets = New-Object System.Collections.Generic.List[string]
+        $scoopSpecs = New-Object System.Collections.Generic.List[object]
+        foreach ($app in $scoopApps) {
+            $spec = [string]$app.Id
+            # A bucket comes from "bucket/app" in the ID, or from Source (UniGetUI writes the bucket there)
+            $bucket = ''
+            if ($spec -match '^([^/]+)/') { $bucket = $Matches[1] }
+            else {
+                $srcName = [string]$app.Source
+                if ($srcName -and @('scoop', 'main') -notcontains $srcName.ToLowerInvariant() -and (Test-PackageIdSafe $srcName)) {
+                    $bucket = $srcName.ToLowerInvariant()
+                    $spec = "$bucket/$spec"
+                }
+            }
+            if ($bucket -and $bucket -ne 'main' -and -not $buckets.Contains($bucket)) { $buckets.Add($bucket) }
+            $pin = [string]$app.PinVersion
+            if ($pin -and (Test-PackageIdSafe $pin)) { $spec = "$spec@$pin" }
+            $appName = ($spec -replace '^[^/]*/', '') -replace '@.*$', ''
+            $scoopSpecs.Add([PSCustomObject]@{ App = $app; Spec = $spec; Folder = $appName })
+        }
+
+        $lines.Add('# ---------------- Scoop ----------------')
+        $lines.Add($BootstrapScoopCode)
+        $lines.Add(@'
+
+Write-Host '==========================================' -ForegroundColor Cyan
+Write-Host 'Scoop: checking that Scoop is installed ...' -ForegroundColor Yellow
+$scoopReady = Ensure-ScoopInstalled
+$scoopRoot = [Environment]::GetEnvironmentVariable('SCOOP', 'User')
+if ([string]::IsNullOrWhiteSpace($scoopRoot)) { $scoopRoot = Join-Path $env:USERPROFILE 'scoop' }
+
+function Use-ScoopPath {
+    # Update-SessionPath reloads PATH from the registry; keep Scoop's shims in it
+    Update-SessionPath
+    $shimDir = Join-Path $scoopRoot 'shims'
+    if (($env:Path -split ';') -notcontains $shimDir) { $env:Path += ";$shimDir" }
+}
+'@)
+        $bucketLits = @($buckets | ForEach-Object { ConvertTo-PsSingleQuoted $_ }) -join ', '
+        $lines.Add("`$scoopBuckets = @($bucketLits)")
+        $lines.Add(@'
+if ($scoopReady -and $scoopBuckets.Count -gt 0) {
+    Use-ScoopPath
+    foreach ($b in $scoopBuckets) {
+        if (Test-Path -LiteralPath (Join-Path $scoopRoot "buckets\$b")) { continue }
+        if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
+            Write-Host 'Scoop needs git to add buckets. Installing git with Scoop ...' -ForegroundColor Yellow
+            try { scoop install git } catch { Write-Host ('    [X] ' + $_.Exception.Message) -ForegroundColor Red }
+            Use-ScoopPath
+        }
+        Write-Host ('Adding Scoop bucket: {0}' -f $b) -ForegroundColor Yellow
+        try { scoop bucket add $b } catch { Write-Host ('    [X] ' + $_.Exception.Message) -ForegroundColor Red }
+    }
+}
+'@)
+        $lines.Add("")
+        foreach ($s in $scoopSpecs) {
+            $nameLit   = ConvertTo-PsSingleQuoted $s.App.Name
+            $idLit     = ConvertTo-PsSingleQuoted $s.App.Id
+            $specLit   = ConvertTo-PsSingleQuoted $s.Spec
+            $folderLit = ConvertTo-PsSingleQuoted $s.Folder
+            $lines.Add("Write-StepHeader -Name $nameLit -Id $idLit")
+            $lines.Add("if (-not `$scoopReady) { Add-StepResult -Name $nameLit -Id $idLit -Code -2 -Reason 'Not run: Scoop could not be installed' }")
+            $lines.Add("else {")
+            $lines.Add('    $stepCode = 0')
+            $lines.Add("    try { Use-ScoopPath; `$global:LASTEXITCODE = 0; scoop install $specLit; `$stepCode = `$LASTEXITCODE }")
+            $lines.Add("    catch { Write-Host ('    [X] ' + `$_.Exception.Message) -ForegroundColor Red; `$stepCode = -1 }")
+            # scoop does not always return an exit code, so also check that the app folder exists
+            $lines.Add("    if (`$stepCode -eq 0 -and -not (Test-Path -LiteralPath (Join-Path `$scoopRoot ('apps\' + $folderLit + '\current')))) { `$stepCode = 1 }")
+            $lines.Add("    Add-StepResult -Name $nameLit -Id $idLit -Code `$stepCode")
+            $lines.Add("}")
+            $lines.Add("")
+        }
     }
 
     $lines.Add(@'
@@ -509,6 +802,39 @@ try { Stop-Transcript | Out-Null } catch {}
     return ($lines -join "`r`n")
 }
 
+# Body of the elevated Chocolatey worker. Its param() line and Ensure-ChocoInstalled are
+# put in front of it. It reads the package list from a JSON file and writes one exit code
+# per package.
+$ChocoWorkerTemplate = @'
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+try { Start-Transcript -Path $LogPath -Append | Out-Null } catch {}
+$host.UI.RawUI.WindowTitle = 'Chocolatey - Batch Installer'
+
+# Windows PowerShell 5.1 passes a JSON array on as one object, so store it before @()
+$parsedList = Get-Content -LiteralPath $ListPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$packages = @($parsedList)
+$out = New-Object System.Collections.Generic.List[object]
+$ready = Ensure-ChocoInstalled
+foreach ($p in $packages) {
+    if (-not $ready) { $out.Add([PSCustomObject]@{ Id = [string]$p.Id; Code = -2 }); continue }
+    Write-Host '==========================================' -ForegroundColor Cyan
+    Write-Host ('Chocolatey: {0} ({1})' -f $p.Name, $p.Id) -ForegroundColor Yellow
+    # -y answers Chocolatey's per-package prompt; the apps were already confirmed in the installer
+    $chocoArgs = @('install', [string]$p.Id, '-y', '--no-progress')
+    if ($p.Version) { $chocoArgs += @('--version', [string]$p.Version) }
+    $global:LASTEXITCODE = 0
+    try { & choco.exe @chocoArgs | Out-Host; $code = $LASTEXITCODE }
+    catch { Write-Host ('    [X] ' + $_.Exception.Message) -ForegroundColor Red; $code = -1 }
+    $out.Add([PSCustomObject]@{ Id = [string]$p.Id; Code = [int]$code })
+}
+ConvertTo-Json -InputObject @($out.ToArray()) | Set-Content -LiteralPath $ResultPath -Encoding UTF8
+try { Stop-Transcript | Out-Null } catch {}
+if (@($out | Where-Object { @(0, 1641, 3010) -notcontains $_.Code }).Count -gt 0) {
+    Read-Host 'Some Chocolatey packages failed (see above). Press Enter to close this window'
+}
+'@
+
 # ==============================================================================
 # InstalledScan.ps1 - find which packages are installed
 # $InstalledScanScript runs in a background runspace, so it must be self-contained.
@@ -524,6 +850,14 @@ $InstalledScanScript = {
         Ids             = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         Versions        = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
         ListText        = ""
+        ChocoAvailable  = $false
+        ChocoVersion    = ""
+        ChocoIds        = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        ChocoVersions   = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+        ScoopAvailable  = $false
+        ScoopVersion    = ""
+        ScoopIds        = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        ScoopVersions   = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
     }
 
     # --- winget: "winget export" gives exact IDs and versions; "winget list" truncates long
@@ -569,7 +903,9 @@ $InstalledScanScript = {
             $pipJson = (& $pythonExe -m pip list --format=json --disable-pip-version-check 2>$null | Out-String)
             if (-not [string]::IsNullOrWhiteSpace($pipJson)) {
                 $result.PipAvailable = $true
-                foreach ($pkg in @($pipJson | ConvertFrom-Json)) {
+                # Windows PowerShell 5.1 passes a JSON array on as one object, so store it before @()
+                $pipList = $pipJson | ConvertFrom-Json
+                foreach ($pkg in @($pipList)) {
                     $n = [string]$pkg.name
                     foreach ($form in @($n, ($n -replace '_', '-'))) {
                         [void]$result.Ids.Add($form)
@@ -579,6 +915,50 @@ $InstalledScanScript = {
             }
         } catch {}
     }
+
+    # --- Chocolatey: read lib\<id>\<id>.nuspec from disk, which is much faster than "choco list"
+    $chocoRoot = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
+    if ([string]::IsNullOrWhiteSpace($chocoRoot)) { $chocoRoot = Join-Path $env:ProgramData 'chocolatey' }
+    $chocoExe = Join-Path $chocoRoot 'bin\choco.exe'
+    if (Test-Path -LiteralPath $chocoExe) {
+        $result.ChocoAvailable = $true
+        try { $result.ChocoVersion = [string](Get-Item -LiteralPath $chocoExe).VersionInfo.ProductVersion } catch {}
+        $libDir = Join-Path $chocoRoot 'lib'
+        if (Test-Path -LiteralPath $libDir) {
+            foreach ($dir in @(Get-ChildItem -LiteralPath $libDir -Directory -ErrorAction SilentlyContinue)) {
+                [void]$result.ChocoIds.Add($dir.Name)
+                $nuspec = Join-Path $dir.FullName ($dir.Name + '.nuspec')
+                if (Test-Path -LiteralPath $nuspec) {
+                    try {
+                        [xml]$spec = Get-Content -LiteralPath $nuspec -Raw -Encoding UTF8
+                        $ver = [string]$spec.package.metadata.version
+                        if ($ver) { $result.ChocoVersions[$dir.Name] = $ver }
+                    } catch {}
+                }
+            }
+        }
+    }
+
+    # --- Scoop: apps\<name>\current\manifest.json, for the user install and the global (-g) install
+    $userRoot = [Environment]::GetEnvironmentVariable('SCOOP', 'User')
+    if ([string]::IsNullOrWhiteSpace($userRoot)) { $userRoot = Join-Path $env:USERPROFILE 'scoop' }
+    $globalRoot = [Environment]::GetEnvironmentVariable('SCOOP_GLOBAL', 'Machine')
+    if ([string]::IsNullOrWhiteSpace($globalRoot)) { $globalRoot = Join-Path $env:ProgramData 'scoop' }
+    if (Test-Path -LiteralPath (Join-Path $userRoot 'shims\scoop.ps1')) { $result.ScoopAvailable = $true }
+    foreach ($root in @($userRoot, $globalRoot)) {
+        $appsRoot = Join-Path $root 'apps'
+        if (-not (Test-Path -LiteralPath $appsRoot)) { continue }
+        foreach ($dir in @(Get-ChildItem -LiteralPath $appsRoot -Directory -ErrorAction SilentlyContinue)) {
+            $manifest = Join-Path $dir.FullName 'current\manifest.json'
+            if (-not (Test-Path -LiteralPath $manifest)) { continue }
+            [void]$result.ScoopIds.Add($dir.Name)
+            try {
+                $m = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($m.version) { $result.ScoopVersions[$dir.Name] = [string]$m.version }
+            } catch {}
+        }
+    }
+    if ($result.ScoopVersions.ContainsKey('scoop')) { $result.ScoopVersion = $result.ScoopVersions['scoop'] }
 
     return $result
 }
@@ -597,17 +977,32 @@ function Resolve-InstallState {
     )
 
     $mgr = ([string]$App.Manager).ToLowerInvariant()
-    $canCheck = if ($null -eq $Scan) { $false }
-                elseif ($mgr -eq 'pip') { [bool]$Scan.PipAvailable }
-                elseif (@('choco', 'chocolatey', 'scoop') -contains $mgr) { $false }
-                else { [bool]$Scan.WingetAvailable }
+    $id  = [string]$App.Id
+    $notInstalled = [PSCustomObject]@{ Status = 'Not Installed'; Color = '#6B7280'; Version = '' }
+    $unknown      = [PSCustomObject]@{ Status = 'Unknown'; Color = '#B45309'; Version = '' }
+    if ($null -eq $Scan) { return $unknown }
 
-    if (-not $canCheck) {
-        # Do not claim "Not Installed" when the package manager could not be asked
-        return [PSCustomObject]@{ Status = 'Unknown'; Color = '#B45309'; Version = '' }
+    # Chocolatey and Scoop keep their packages in folders, so "manager missing" means "not installed"
+    if (@('choco', 'chocolatey') -contains $mgr) {
+        if (-not $Scan.ChocoAvailable -or -not $Scan.ChocoIds.Contains($id)) { return $notInstalled }
+        $ver = ''
+        if ($Scan.ChocoVersions.ContainsKey($id)) { $ver = $Scan.ChocoVersions[$id] }
+        return [PSCustomObject]@{ Status = 'Installed'; Color = '#15803D'; Version = $ver }
+    }
+    if ($mgr -eq 'scoop') {
+        $name = ($id -replace '^.*/', '') -replace '@.*$', ''
+        if (-not $Scan.ScoopIds.Contains($name)) { return $notInstalled }
+        $ver = ''
+        if ($Scan.ScoopVersions.ContainsKey($name)) { $ver = $Scan.ScoopVersions[$name] }
+        return [PSCustomObject]@{ Status = 'Installed'; Color = '#15803D'; Version = $ver }
     }
 
-    $id = [string]$App.Id
+    $canCheck = if ($mgr -eq 'pip') { [bool]$Scan.PipAvailable } else { [bool]$Scan.WingetAvailable }
+    if (-not $canCheck) {
+        # Do not claim "Not Installed" when the package manager could not be asked
+        return $unknown
+    }
+
     $found = $Scan.Ids.Contains($id)
     if (-not $found -and -not [string]::IsNullOrWhiteSpace($Scan.ListText)) {
         $found = $Scan.ListText -match "(?im)(?:^|\s)$([regex]::Escape($id))(?:$|\s)"
@@ -618,11 +1013,11 @@ function Resolve-InstallState {
         if ($Scan.Versions.ContainsKey($id)) { $ver = $Scan.Versions[$id] }
         return [PSCustomObject]@{ Status = 'Installed'; Color = '#15803D'; Version = $ver }
     }
-    return [PSCustomObject]@{ Status = 'Not Installed'; Color = '#6B7280'; Version = '' }
+    return $notInstalled
 }
 
 # ==============================================================================
-# BUILT-IN CATALOG (same content as catalog.json v2.0.0)
+# BUILT-IN CATALOG
 # ==============================================================================
 $EmbeddedCatalogJson = @'
 {
@@ -797,7 +1192,7 @@ $EmbeddedCatalogJson = @'
         "meeting",
         "microsoft"
       ],
-      "note": "Replaces Microsoft Teams classic"
+      "note": "Current Teams app; replaces Teams classic"
     },
     {
       "id": "Mozilla.Thunderbird",
@@ -858,6 +1253,44 @@ $EmbeddedCatalogJson = @'
         "privacy",
         "encrypted"
       ]
+    },
+    {
+      "id": "Ferdium.Ferdium",
+      "name": "Ferdium",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "messaging",
+        "workspace",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Zoom.Zoom",
+      "name": "Zoom Workplace",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "work",
+        "meeting",
+        "video"
+      ]
+    },
+    {
+      "id": "Microsoft.Teams.Classic",
+      "name": "Microsoft Teams classic",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "work",
+        "meeting",
+        "microsoft",
+        "legacy"
+      ],
+      "note": "Retired by Microsoft in 2025; use Microsoft Teams instead"
     },
     {
       "id": "Microsoft.VisualStudioCode",
@@ -1251,6 +1684,18 @@ $EmbeddedCatalogJson = @'
       ]
     },
     {
+      "id": "Rustlang.Rustup",
+      "name": "Rustup (Rust toolchain installer)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "rust",
+        "toolchain",
+        "cli"
+      ]
+    },
+    {
       "id": "Bitwarden.Bitwarden",
       "name": "Bitwarden",
       "manager": "winget",
@@ -1332,6 +1777,30 @@ $EmbeddedCatalogJson = @'
         "firewall",
         "privacy",
         "dns"
+      ]
+    },
+    {
+      "id": "Sandboxie.Plus",
+      "name": "Sandboxie-Plus",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "sandbox",
+        "isolation",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Sandboxie.Classic",
+      "name": "Sandboxie Classic",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "sandbox",
+        "isolation",
+        "open-source"
       ]
     },
     {
@@ -1925,6 +2394,43 @@ $EmbeddedCatalogJson = @'
       ]
     },
     {
+      "id": "CodecGuide.K-LiteCodecPack.Mega",
+      "name": "K-Lite Mega Codec Pack",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codecs",
+        "video",
+        "player"
+      ]
+    },
+    {
+      "id": "JannisX11.Blockbench",
+      "name": "Blockbench",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "3d",
+        "modeling",
+        "minecraft"
+      ]
+    },
+    {
+      "id": "Apple.QuickTime",
+      "name": "QuickTime",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video",
+        "player",
+        "legacy"
+      ],
+      "note": "No security updates since 2016; install only if an old app needs it"
+    },
+    {
       "id": "Microsoft.Office",
       "name": "Microsoft 365 Apps for enterprise",
       "manager": "winget",
@@ -2104,6 +2610,18 @@ $EmbeddedCatalogJson = @'
         "genealogy",
         "family-tree",
         "research"
+      ]
+    },
+    {
+      "id": "tesseract-ocr.tesseract",
+      "name": "Tesseract OCR",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "ocr",
+        "cli",
+        "open-source"
       ]
     },
     {
@@ -2591,6 +3109,32 @@ $EmbeddedCatalogJson = @'
       ]
     },
     {
+      "id": "Devolutions.UniGetUI",
+      "name": "UniGetUI",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "package-manager",
+        "winget",
+        "utility"
+      ]
+    },
+    {
+      "id": "CrystalIDEASoftware.UninstallTool",
+      "name": "Uninstall Tool",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "uninstaller",
+        "cleanup",
+        "utility",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
       "id": "Valve.Steam",
       "name": "Steam",
       "manager": "winget",
@@ -2710,6 +3254,44 @@ $EmbeddedCatalogJson = @'
         "psp",
         "console"
       ]
+    },
+    {
+      "id": "ItchIo.Itch",
+      "name": "itch",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "indie",
+        "launcher"
+      ]
+    },
+    {
+      "id": "RockstarGames.Launcher",
+      "name": "Rockstar Games Launcher",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "rockstar",
+        "launcher"
+      ]
+    },
+    {
+      "id": "Bethesda.Launcher",
+      "name": "Bethesda.net Launcher",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "bethesda",
+        "launcher",
+        "legacy"
+      ],
+      "note": "Bethesda retired this launcher in 2022 and moved its games to Steam"
     },
     {
       "id": "abbodi1406.vcredist",
@@ -3022,6 +3604,145 @@ $EmbeddedCatalogJson = @'
         "legacy"
       ],
       "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.11",
+      "name": "Microsoft .NET Runtime 11.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "sts"
+      ]
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.7",
+      "name": "Microsoft .NET Windows Desktop Runtime 7.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 7 support ended May 2024; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.7",
+      "name": "Microsoft .NET Runtime 7.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 7 support ended May 2024; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.6",
+      "name": "Microsoft .NET Windows Desktop Runtime 6.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 6 support ended Nov 2024; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.6",
+      "name": "Microsoft .NET Runtime 6.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 6 support ended Nov 2024; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.5",
+      "name": "Microsoft .NET Windows Desktop Runtime 5.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 5 support ended May 2022; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.5",
+      "name": "Microsoft .NET Runtime 5.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 5 support ended May 2022; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.3_1",
+      "name": "Microsoft .NET Windows Desktop Runtime 3.1",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET Core 3.1 support ended Dec 2022; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.3_1",
+      "name": "Microsoft .NET Runtime 3.1",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET Core 3.1 support ended Dec 2022; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.SDK.3_1",
+      "name": "Microsoft .NET SDK 3.1",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "sdk",
+        "dev",
+        "legacy"
+      ],
+      "note": ".NET Core 3.1 support ended Dec 2022; install only for projects that still need it"
     }
   ],
   "presets": [
@@ -3041,7 +3762,7 @@ $EmbeddedCatalogJson = @'
     },
     {
       "key": "DevWorkstation",
-      "label": "Dev Workstation",
+      "label": "Developer Setup",
       "ids": [
         "Microsoft.VisualStudioCode",
         "Git.Git",
@@ -3052,24 +3773,6 @@ $EmbeddedCatalogJson = @'
         "OpenJS.NodeJS.LTS",
         "astral-sh.uv",
         "Anthropic.ClaudeCode"
-      ]
-    },
-    {
-      "key": "MediaCreators",
-      "label": "Media & Creators",
-      "ids": [
-        "VideoLAN.VLC",
-        "OBSProject.OBSStudio",
-        "Gyan.FFmpeg",
-        "HandBrake.HandBrake",
-        "GIMP.GIMP.3",
-        "Inkscape.Inkscape",
-        "Audacity.Audacity",
-        "DuongDieuPhap.ImageGlass",
-        "9MVZQVXJBQ9V",
-        "9N4D0MSMP0PT",
-        "9PG2DK419DRG",
-        "9PMMSR1CGPWG"
       ]
     }
   ]
@@ -3144,16 +3847,16 @@ if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 # ==============================================================================
 # ViewModel.ps1 - row objects for the DataGrid
-# AppItem raises PropertyChanged, so the grid updates by itself and the old
-# $GridApps.Items.Refresh() calls (which rebuilt every row) are no longer needed.
+# AppItem raises PropertyChanged, so the grid updates by itself.
+# The class name carries the version: a PowerShell session cannot reload a changed type.
 # ==============================================================================
 
-if (-not ('BatchInstallerV2.AppItem' -as [type])) {
+if (-not ('BatchInstallerV21.AppItem' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
 using System;
 using System.ComponentModel;
 
-namespace BatchInstallerV2
+namespace BatchInstallerV21
 {
     public class AppItem : INotifyPropertyChanged
     {
@@ -3174,13 +3877,35 @@ namespace BatchInstallerV2
         public bool IsPaid { get; set; }
         public string Note { get; set; }
 
+        // Short name of the package manager, for the Source column and filter
+        public string ManagerLabel
+        {
+            get
+            {
+                string m = (Manager ?? "").ToLowerInvariant();
+                if (m == "pip") { return "pip"; }
+                if (m == "choco" || m == "chocolatey") { return "Chocolatey"; }
+                if (m == "scoop") { return "Scoop"; }
+                if ((Source ?? "").ToLowerInvariant() == "msstore") { return "Microsoft Store"; }
+                return "winget";
+            }
+        }
+
         private string[] _tags = new string[0];
         public string[] Tags
         {
             get { return _tags; }
-            set { _tags = value ?? new string[0]; Raise("Tags"); Raise("TagsDisplay"); }
+            set { _tags = value ?? new string[0]; Raise("Tags"); Raise("TagsDisplay"); Raise("IsLegacy"); }
         }
         public string TagsDisplay { get { return string.Join(", ", _tags); } }
+        public bool IsLegacy
+        {
+            get
+            {
+                foreach (string t in _tags) { if (string.Equals(t, "legacy", StringComparison.OrdinalIgnoreCase)) { return true; } }
+                return false;
+            }
+        }
 
         private bool _isSelected;
         public bool IsSelected
@@ -3193,7 +3918,18 @@ namespace BatchInstallerV2
         public string InstallStatus
         {
             get { return _installStatus; }
-            set { if (_installStatus != value) { _installStatus = value; Raise("InstallStatus"); } }
+            set { if (_installStatus != value) { _installStatus = value; Raise("InstallStatus"); Raise("StatusBackground"); } }
+        }
+
+        // Pill colour behind the status text
+        public string StatusBackground
+        {
+            get
+            {
+                if (_installStatus == "Installed") { return "#DCFCE7"; }
+                if (_installStatus == "Unknown") { return "#FEF3C7"; }
+                return "#F3F4F6";
+            }
         }
 
         private string _statusColor = "#6B7280";
@@ -3275,7 +4011,7 @@ function New-AppViewModel {
     }
     if ([string]::IsNullOrWhiteSpace($Name)) { $Name = $Id }
 
-    $item = New-Object BatchInstallerV2.AppItem
+    $item = New-Object BatchInstallerV21.AppItem
     $item.Id         = $Id
     $item.Name       = $Name
     $item.Manager    = $Manager.ToLowerInvariant()
@@ -3299,6 +4035,7 @@ function Show-Message {
     return [System.Windows.MessageBox]::Show($Text, $Title, $Buttons, $Icon)
 }
 
+
 # --- Load the catalog ---------------------------------------------------------
 try {
     $Catalog = Get-SelectedCatalog
@@ -3312,24 +4049,8 @@ $PresetProfiles = $Catalog.Presets
 $CatalogLookup = @{}
 foreach ($entry in $Catalog.Apps) { $CatalogLookup[$entry.Id.ToLowerInvariant()] = $entry }
 
-# --- winget check on startup --------------------------------------------------
-if (-not (Test-WingetAvailable)) {
-    $promptInstall = Show-Message -Text "winget (Windows Package Manager) is not detected on this PC.`n`nWould you like to automatically download and install winget now?" -Title "winget Not Detected" -Buttons YesNo -Icon Warning
-    if ($promptInstall -eq [System.Windows.MessageBoxResult]::Yes) {
-        $installWingetScript = "$BootstrapWingetCode`r`n`$null = Ensure-WingetInstalled`r`nWrite-Host 'You may now close this window.' -ForegroundColor Green"
-        $tempWingetPs1 = Join-Path $env:TEMP ("Install-WingetBootstrap_{0}.ps1" -f [guid]::NewGuid().ToString('N'))
-        Set-Content -Path $tempWingetPs1 -Value $installWingetScript -Encoding UTF8
-        Start-Process powershell.exe -ArgumentList @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$tempWingetPs1`"") -Wait
-        Remove-Item -Path $tempWingetPs1 -Force -ErrorAction SilentlyContinue
-
-        # Let this GUI process (and its background scan) find the newly installed winget
-        $wingetAppsDir = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps"
-        if (($env:PATH -split ';') -notcontains $wingetAppsDir) { $env:PATH += ";$wingetAppsDir" }
-    }
-}
-
 # --- Rows ---------------------------------------------------------------------
-$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV2.AppItem]'
+$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV21.AppItem]'
 foreach ($entry in $Catalog.Apps) {
     $Apps.Add((New-AppViewModel -Id $entry.Id -Name $entry.Name -Manager $entry.Manager -Source $entry.Source `
         -Group $entry.Group -Tags $entry.Tags -IsPaid $entry.IsPaid -Note $entry.Note -PinVersion $entry.PinVersion -Lookup $CatalogLookup))
@@ -3343,10 +4064,104 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
 [xml]$XAML = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="$ScriptName v$ScriptVersion" Height="760" Width="1200"
-        WindowStartupLocation="CenterScreen" Background="#F3F4F6" FontFamily="Segoe UI">
-    <Grid Margin="15">
+        Title="$ScriptName v$ScriptVersion" Height="800" Width="1260" MinHeight="560" MinWidth="980"
+        WindowStartupLocation="CenterScreen" Background="#F3F4F6" FontFamily="Segoe UI" FontSize="13"
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <!-- Buttons: rounded, flat, with hover / pressed / disabled states -->
+        <Style x:Key="Btn" TargetType="Button">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="Foreground" Value="#1F2937"/>
+            <Setter Property="BorderBrush" Value="#D1D5DB"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#60A5FA"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#2563EB"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.8"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="BtnPrimary" TargetType="Button" BasedOn="{StaticResource Btn}">
+            <Setter Property="Background" Value="#2563EB"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="#2563EB"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+        <Style x:Key="BtnSmall" TargetType="Button" BasedOn="{StaticResource Btn}">
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style x:Key="BtnChip" TargetType="Button" BasedOn="{StaticResource BtnSmall}">
+            <Setter Property="Foreground" Value="#1E3A8A"/>
+            <Setter Property="BorderBrush" Value="#93C5FD"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+
+        <Style TargetType="ComboBox">
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="8,4"/>
+        </Style>
+
+        <!-- Grid look -->
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#F9FAFB"/>
+            <Setter Property="Foreground" Value="#6B7280"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="10,9"/>
+            <Setter Property="BorderBrush" Value="#E5E7EB"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridCell">
+                        <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Foreground" Value="#111827"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="DataGridRow">
+            <Setter Property="Background" Value="White"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F9FAFB"/></Trigger>
+                <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#F3F4F6"/></Trigger>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Background" Value="#EFF6FF"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="16,14,16,14">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -3354,153 +4169,209 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,10">
+        <!-- 0. Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="$ScriptName" FontSize="22" FontWeight="Bold" Foreground="#111827"/>
-                    <Border Background="#DBEAFE" CornerRadius="4" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="v$ScriptVersion" FontSize="12" FontWeight="Bold" Foreground="#1D4ED8"/>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="$ScriptName" FontSize="21" FontWeight="Bold" Foreground="#111827"/>
+                    <Border Background="#DBEAFE" CornerRadius="10" Padding="8,1" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="v$ScriptVersion" FontSize="11" FontWeight="Bold" Foreground="#1D4ED8"/>
                     </Border>
                 </StackPanel>
-                <TextBlock Text="Search, filter by group, tag, or install state, apply one-click presets, or import/export UniGetUI JSON lists." FontSize="13" Foreground="#4B5563" Margin="0,2,0,0"/>
+                <TextBlock Text="Tick the apps you want, then press Install. The Status column shows what is already on this PC."
+                           FontSize="12.5" Foreground="#6B7280" Margin="0,3,0,0"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="BtnRefreshInstalled" Content="Refresh Status" Height="36" Padding="14,0" Margin="0,0,8,0"
-                        Background="White" Foreground="#1F2937" FontWeight="SemiBold" FontSize="13" BorderBrush="#D1D5DB" Cursor="Hand"/>
-                <Button x:Name="BtnImport" Content="Import JSON..." Height="36" Padding="16,0" Margin="0,0,8,0"
-                        Background="White" Foreground="#1F2937" FontWeight="SemiBold" FontSize="13" BorderBrush="#D1D5DB" Cursor="Hand"/>
-                <Button x:Name="BtnAbout" Content="About" Height="36" Padding="16,0"
-                        Background="White" Foreground="#374151" FontWeight="SemiBold" FontSize="13" BorderBrush="#D1D5DB" Cursor="Hand"/>
+                <Button x:Name="BtnRefreshInstalled" Style="{StaticResource Btn}" Content="Refresh status" Margin="0,0,8,0"
+                        ToolTip="Check again which apps are installed"/>
+                <Button x:Name="BtnImport" Style="{StaticResource Btn}" Content="Import list..." Margin="0,0,8,0"
+                        ToolTip="Load a UniGetUI export (.json) and tick its apps"/>
+                <Button x:Name="BtnAbout" Style="{StaticResource Btn}" Content="About"/>
             </StackPanel>
         </Grid>
 
-        <!-- One-Click Preset Bar (buttons are created from catalog.json) -->
-        <Border Grid.Row="1" Background="#EFF6FF" CornerRadius="6" Padding="10,8" BorderBrush="#BFDBFE" BorderThickness="1" Margin="0,0,0,10">
+        <!-- 1. Package managers -->
+        <Border Grid.Row="1" Background="White" CornerRadius="8" Padding="12,8" BorderBrush="#E5E7EB" BorderThickness="1" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Package managers" FontSize="12" FontWeight="Bold" Foreground="#374151" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Border CornerRadius="14" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" Padding="10,3" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="DotWinget" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                            <TextBlock Text="winget" FontWeight="SemiBold" Foreground="#111827" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtWingetState" Text="Checking..." Foreground="#6B7280" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            <Button x:Name="BtnSetupWinget" Style="{StaticResource BtnSmall}" Content="Install" Height="22" Margin="8,0,0,0" Visibility="Collapsed"
+                                    ToolTip="Install winget (App Installer) for this user"/>
+                        </StackPanel>
+                    </Border>
+                    <Border CornerRadius="14" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" Padding="10,3" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="DotChoco" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                            <TextBlock Text="Chocolatey" FontWeight="SemiBold" Foreground="#111827" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtChocoState" Text="Checking..." Foreground="#6B7280" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            <Button x:Name="BtnSetupChoco" Style="{StaticResource BtnSmall}" Content="Install" Height="22" Margin="8,0,0,0" Visibility="Collapsed"
+                                    ToolTip="Install Chocolatey with its official installer (needs an admin prompt)"/>
+                        </StackPanel>
+                    </Border>
+                    <Border CornerRadius="14" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" Padding="10,3">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="DotScoop" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                            <TextBlock Text="Scoop" FontWeight="SemiBold" Foreground="#111827" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtScoopState" Text="Checking..." Foreground="#6B7280" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            <Button x:Name="BtnSetupScoop" Style="{StaticResource BtnSmall}" Content="Install" Height="22" Margin="8,0,0,0" Visibility="Collapsed"
+                                    ToolTip="Install Scoop for the current user with its official installer"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <TextBlock Grid.Column="2" Text="Chocolatey and Scoop are only needed for apps from those sources. Install also sets them up when needed."
+                           FontSize="11.5" Foreground="#9CA3AF" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
+            </Grid>
+        </Border>
+
+        <!-- 2. Search and filters -->
+        <Border Grid.Row="2" Background="White" CornerRadius="8" Padding="10" BorderBrush="#E5E7EB" BorderThickness="1" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MinWidth="200"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="0">
+                    <TextBox x:Name="TxtSearch" Height="34" Padding="8,0" VerticalContentAlignment="Center" BorderBrush="#D1D5DB"
+                             ToolTip="Search by name, package ID, group or tag (Ctrl+F). Esc clears."/>
+                    <TextBlock x:Name="TxtSearchHint" Text="Search apps by name, ID, group or tag   (Ctrl+F)" Foreground="#9CA3AF"
+                               VerticalAlignment="Center" Margin="11,0,0,0" IsHitTestVisible="False"/>
+                </Grid>
+                <ComboBox x:Name="CmbGroup"  Grid.Column="1" Width="190" Margin="8,0,0,0" ToolTip="Show one group"/>
+                <ComboBox x:Name="CmbTag"    Grid.Column="2" Width="140" Margin="8,0,0,0" ToolTip="Show one tag"/>
+                <ComboBox x:Name="CmbStatus" Grid.Column="3" Width="130" Margin="8,0,0,0" ToolTip="Show installed or not installed apps"/>
+                <ComboBox x:Name="CmbSource" Grid.Column="4" Width="140" Margin="8,0,0,0" ToolTip="Show apps from one package manager"/>
+                <CheckBox x:Name="ChkSelectedOnly" Grid.Column="5" Content="Ticked only" VerticalAlignment="Center" Margin="12,0,0,0"
+                          Foreground="#374151" ToolTip="Show only the apps you have ticked"/>
+                <Button x:Name="BtnReset" Grid.Column="6" Style="{StaticResource Btn}" Content="Clear filters" Margin="12,0,0,0"/>
+            </Grid>
+        </Border>
+
+        <!-- 3. Presets (buttons are created from the catalog) -->
+        <Border Grid.Row="3" Background="#EFF6FF" CornerRadius="8" Padding="12,7" BorderBrush="#BFDBFE" BorderThickness="1" Margin="0,0,0,10">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="Quick Presets:" FontSize="12" FontWeight="Bold" Foreground="#1E40AF" VerticalAlignment="Center" Margin="2,0,12,0"/>
+                <TextBlock Grid.Column="0" Text="Presets" FontSize="12" FontWeight="Bold" Foreground="#1E40AF" VerticalAlignment="Center" Margin="0,0,12,0"
+                           ToolTip="A preset replaces the current ticks with its own list of apps"/>
                 <WrapPanel x:Name="PresetPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"/>
-                <CheckBox x:Name="ChkSkipInstalledPreset" Grid.Column="2" Content="Skip already installed" IsChecked="True"
+                <CheckBox x:Name="ChkSkipInstalledPreset" Grid.Column="2" Content="Skip apps already installed" IsChecked="True"
                           VerticalAlignment="Center" FontSize="12" Foreground="#1E3A8A" FontWeight="SemiBold"/>
             </Grid>
         </Border>
 
-        <!-- Filter & Search Bar -->
-        <Border Grid.Row="2" Background="White" CornerRadius="6" Padding="12" BorderBrush="#E5E7EB" BorderThickness="1" Margin="0,0,0,10">
+        <!-- 4. App list -->
+        <Border Grid.Row="4" Background="White" CornerRadius="8" BorderBrush="#E5E7EB" BorderThickness="1" ClipToBounds="True">
             <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="2*"/>
-                    <ColumnDefinition Width="10"/>
-                    <ColumnDefinition Width="1.2*"/>
-                    <ColumnDefinition Width="10"/>
-                    <ColumnDefinition Width="1.1*"/>
-                    <ColumnDefinition Width="10"/>
-                    <ColumnDefinition Width="1*"/>
-                    <ColumnDefinition Width="10"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="Search (Name, ID, Tag)" FontSize="11" FontWeight="SemiBold" Foreground="#374151" Margin="0,0,0,4"/>
-                    <TextBox x:Name="TxtSearch" Height="32" Padding="8,5" VerticalContentAlignment="Center" BorderBrush="#D1D5DB"/>
+                <DataGrid x:Name="GridApps" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                          CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F3F4F6"
+                          RowHeight="46" Background="White" BorderThickness="0" SelectionMode="Single" SelectionUnit="FullRow"
+                          EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" IsReadOnly="False">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Width="46" CanUserSort="False" CanUserResize="False">
+                            <DataGridTemplateColumn.Header>
+                                <CheckBox x:Name="ChkHeaderSelect" ToolTip="Tick or untick every app in the list below"/>
+                            </DataGridTemplateColumn.Header>
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="False"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="App" Width="*" MinWidth="260" SortMemberPath="Name" IsReadOnly="True">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center" ToolTip="{Binding Note}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#111827" TextTrimming="CharacterEllipsis"/>
+                                            <Border Background="#FEF3C7" CornerRadius="4" Padding="5,0" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                    Visibility="{Binding IsPaid, Converter={StaticResource BoolToVis}}" ToolTip="Needs a license">
+                                                <TextBlock Text="Paid" FontSize="10.5" FontWeight="SemiBold" Foreground="#92400E"/>
+                                            </Border>
+                                            <Border Background="#F3F4F6" CornerRadius="4" Padding="5,0" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                    Visibility="{Binding IsLegacy, Converter={StaticResource BoolToVis}}" ToolTip="Older version, kept for apps that still need it">
+                                                <TextBlock Text="Legacy" FontSize="10.5" FontWeight="SemiBold" Foreground="#4B5563"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Id}" FontSize="11.5" Foreground="#6B7280" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="Status" Width="130" SortMemberPath="InstallStatus" IsReadOnly="True">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Background="{Binding StatusBackground}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Width="7" Height="7" Fill="{Binding StatusColor}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="{Binding InstallStatus}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="Installed version" Binding="{Binding InstalledVersion}" Width="125" IsReadOnly="True" Foreground="#4B5563"/>
+                        <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="185" IsReadOnly="True" Foreground="#374151"/>
+                        <DataGridTextColumn Header="Tags" Binding="{Binding TagsDisplay}" Width="180" IsReadOnly="True" Foreground="#6B7280"/>
+                        <DataGridTextColumn Header="Source" Binding="{Binding ManagerLabel}" Width="115" IsReadOnly="True" Foreground="#374151"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+                <StackPanel x:Name="PanelEmpty" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False">
+                    <TextBlock Text="No apps match your search and filters." FontSize="14" FontWeight="SemiBold" Foreground="#374151" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Press Clear filters to see every app again." FontSize="12.5" Foreground="#6B7280" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
-
-                <StackPanel Grid.Column="2">
-                    <TextBlock Text="Filter by Group" FontSize="11" FontWeight="SemiBold" Foreground="#374151" Margin="0,0,0,4"/>
-                    <ComboBox x:Name="CmbGroup" Height="32" VerticalContentAlignment="Center" Padding="8,4"/>
-                </StackPanel>
-
-                <StackPanel Grid.Column="4">
-                    <TextBlock Text="Filter by Tag" FontSize="11" FontWeight="SemiBold" Foreground="#374151" Margin="0,0,0,4"/>
-                    <ComboBox x:Name="CmbTag" Height="32" VerticalContentAlignment="Center" Padding="8,4"/>
-                </StackPanel>
-
-                <StackPanel Grid.Column="6">
-                    <TextBlock Text="Filter by Status" FontSize="11" FontWeight="SemiBold" Foreground="#374151" Margin="0,0,0,4"/>
-                    <ComboBox x:Name="CmbStatus" Height="32" VerticalContentAlignment="Center" Padding="8,4"/>
-                </StackPanel>
-
-                <Button x:Name="BtnReset" Grid.Column="8" Content="Reset Filters" Height="32" Padding="14,0" VerticalAlignment="Bottom"
-                        Background="#F9FAFB" BorderBrush="#D1D5DB" Cursor="Hand"/>
             </Grid>
         </Border>
 
-        <!-- DataGrid -->
-        <Border Grid.Row="3" Background="White" CornerRadius="6" BorderBrush="#E5E7EB" BorderThickness="1">
-            <DataGrid x:Name="GridApps" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
-                      HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F3F4F6"
-                      RowHeight="34" Background="White" BorderThickness="0" SelectionMode="Single" AlternatingRowBackground="#FAFAFA"
-                      EnableRowVirtualization="True">
-                <DataGrid.Columns>
-                    <DataGridTemplateColumn Width="45">
-                        <DataGridTemplateColumn.Header>
-                            <CheckBox x:Name="ChkHeaderSelect" ToolTip="Select / Deselect Visible"/>
-                        </DataGridTemplateColumn.Header>
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate>
-                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Application Name" Binding="{Binding Name}" Width="230" IsReadOnly="True" FontWeight="SemiBold">
-                        <DataGridTextColumn.ElementStyle>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="ToolTip" Value="{Binding Note}"/>
-                                <Setter Property="VerticalAlignment" Value="Center"/>
-                            </Style>
-                        </DataGridTextColumn.ElementStyle>
-                    </DataGridTextColumn>
-                    <DataGridTemplateColumn Header="Status" Width="115" IsReadOnly="True">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding InstallStatus}" Foreground="{Binding StatusColor}"
-                                           FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0"/>
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="175" IsReadOnly="True"/>
-                    <DataGridTextColumn Header="Tags" Binding="{Binding TagsDisplay}" Width="195" IsReadOnly="True" Foreground="#4B5563"/>
-                    <DataGridTextColumn Header="Package ID" Binding="{Binding Id}" Width="*" IsReadOnly="True" Foreground="#6B7280"/>
-                    <DataGridTextColumn Header="Installed Version" Binding="{Binding InstalledVersion}" Width="115" IsReadOnly="True" Foreground="#6B7280"/>
-                    <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="70" IsReadOnly="True"/>
-                </DataGrid.Columns>
-            </DataGrid>
-        </Border>
-
-        <!-- Footer Actions -->
-        <Grid Grid.Row="4" Margin="0,12,0,0">
+        <!-- 5. Footer -->
+        <Grid Grid.Row="5" Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal">
-                <Button x:Name="BtnSelectVisible" Content="Select Visible" Height="36" Padding="14,0" Margin="0,0,8,0" Background="White" BorderBrush="#D1D5DB" Cursor="Hand"/>
-                <Button x:Name="BtnDeselectAll" Content="Clear All Selections" Height="36" Padding="14,0" Background="White" BorderBrush="#D1D5DB" Cursor="Hand"/>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BtnSelectVisible" Style="{StaticResource Btn}" Content="Tick all shown" Margin="0,0,8,0"
+                        ToolTip="Tick every app in the list as it is filtered now"/>
+                <Button x:Name="BtnDeselectAll" Style="{StaticResource Btn}" Content="Untick all"/>
             </StackPanel>
 
-            <TextBlock x:Name="TxtStatus" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center"
-                       FontSize="13" FontWeight="SemiBold" Foreground="#374151" Text="Showing 0 apps | 0 selected"/>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0">
+                <TextBlock x:Name="TxtStatus" FontSize="13" FontWeight="SemiBold" Foreground="#374151" Text="Showing 0 apps"/>
+                <TextBlock x:Name="TxtSelectionHint" FontSize="11.5" Foreground="#6B7280" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                           Text="Tip: double-click a row or press Space to tick it."/>
+            </StackPanel>
 
-            <StackPanel Grid.Column="2" Orientation="Horizontal">
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <CheckBox x:Name="ChkRunAsAdmin" Content="Run as administrator" IsChecked="False" VerticalAlignment="Center" Margin="0,0,14,0"
                           FontSize="12" Foreground="#374151"
-                          ToolTip="Off (default): installers ask for admin rights only when they need them, and per-user apps install for the signed-in user. On: one admin prompt for the whole batch, but per-user apps (Discord, Spotify, Store apps...) go to the admin account that approved it."/>
-                <Button x:Name="BtnExport" Content="Export Selected..." Height="38" Padding="16,0" Margin="0,0,10,0"
-                        Background="White" Foreground="#1F2937" FontWeight="SemiBold" FontSize="13" BorderBrush="#D1D5DB" Cursor="Hand"/>
-                <Button x:Name="BtnInstall" Content="Install Selected (0)" Height="38" Padding="20,0"
-                        Background="#2563EB" Foreground="White" FontWeight="Bold" FontSize="14" BorderThickness="0" Cursor="Hand"/>
+                          ToolTip="Off (default): installers ask for admin rights only when they need them, and per-user apps install for the signed-in user. On: one admin prompt for the whole batch, but per-user apps (Discord, Spotify, Store apps, Scoop apps...) go to the admin account that approved it."/>
+                <Button x:Name="BtnExport" Style="{StaticResource Btn}" Content="Export..." Height="38" Margin="0,0,10,0"
+                        ToolTip="Save the ticked apps as a UniGetUI list (.json) or as an install script (.ps1)"/>
+                <Button x:Name="BtnInstall" Style="{StaticResource BtnPrimary}" Content="Install 0 apps" Height="38" Padding="22,0" FontSize="14"/>
             </StackPanel>
         </Grid>
     </Grid>
@@ -3511,15 +4382,20 @@ $Reader = (New-Object System.Xml.XmlNodeReader $XAML)
 $Window = [Windows.Markup.XamlReader]::Load($Reader)
 
 $TxtSearch              = $Window.FindName("TxtSearch")
+$TxtSearchHint          = $Window.FindName("TxtSearchHint")
 $CmbGroup               = $Window.FindName("CmbGroup")
 $CmbTag                 = $Window.FindName("CmbTag")
 $CmbStatus              = $Window.FindName("CmbStatus")
+$CmbSource              = $Window.FindName("CmbSource")
+$ChkSelectedOnly        = $Window.FindName("ChkSelectedOnly")
 $BtnReset               = $Window.FindName("BtnReset")
 $GridApps               = $Window.FindName("GridApps")
+$PanelEmpty             = $Window.FindName("PanelEmpty")
 $ChkHeaderSelect        = $Window.FindName("ChkHeaderSelect")
 $BtnSelectVisible       = $Window.FindName("BtnSelectVisible")
 $BtnDeselectAll         = $Window.FindName("BtnDeselectAll")
 $TxtStatus              = $Window.FindName("TxtStatus")
+$TxtSelectionHint       = $Window.FindName("TxtSelectionHint")
 $BtnRefreshInstalled    = $Window.FindName("BtnRefreshInstalled")
 $BtnImport              = $Window.FindName("BtnImport")
 $BtnAbout               = $Window.FindName("BtnAbout")
@@ -3528,6 +4404,20 @@ $BtnInstall             = $Window.FindName("BtnInstall")
 $PresetPanel            = $Window.FindName("PresetPanel")
 $ChkSkipInstalledPreset = $Window.FindName("ChkSkipInstalledPreset")
 $ChkRunAsAdmin          = $Window.FindName("ChkRunAsAdmin")
+$DotWinget              = $Window.FindName("DotWinget")
+$DotChoco               = $Window.FindName("DotChoco")
+$DotScoop               = $Window.FindName("DotScoop")
+$TxtWingetState         = $Window.FindName("TxtWingetState")
+$TxtChocoState          = $Window.FindName("TxtChocoState")
+$TxtScoopState          = $Window.FindName("TxtScoopState")
+$BtnSetupWinget         = $Window.FindName("BtnSetupWinget")
+$BtnSetupChoco          = $Window.FindName("BtnSetupChoco")
+$BtnSetupScoop          = $Window.FindName("BtnSetupScoop")
+
+# Fit small screens (for example 1366 x 768 laptops)
+$workArea = [System.Windows.SystemParameters]::WorkArea
+if ($Window.Height -gt $workArea.Height) { $Window.Height = [Math]::Max($Window.MinHeight, $workArea.Height - 10) }
+if ($Window.Width -gt $workArea.Width) { $Window.Width = [Math]::Max($Window.MinWidth, $workArea.Width - 10) }
 
 if ($IsElevated) {
     # Child windows inherit elevation anyway, so show that honestly
@@ -3536,40 +4426,68 @@ if ($IsElevated) {
     $ChkRunAsAdmin.ToolTip = "This window already runs as administrator, so installs will too."
 }
 
-$CmbStatus.ItemsSource = @("All Statuses", "Not Installed", "Installed", "Unknown")
+$CmbStatus.ItemsSource = @("All statuses", "Not Installed", "Installed", "Unknown")
 $CmbStatus.SelectedIndex = 0
 
 # ==============================================================================
 # HELPERS
 # ==============================================================================
 function Refresh-FilterDropdowns {
-    $prevGroup = $CmbGroup.SelectedItem
-    $prevTag   = $CmbTag.SelectedItem
+    $prevGroup  = $CmbGroup.SelectedItem
+    $prevTag    = $CmbTag.SelectedItem
+    $prevSource = $CmbSource.SelectedItem
 
-    $groups = @("All Groups") + @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique | Sort-Object)
-    $tags   = @("All Tags") + @($Apps | ForEach-Object { $_.Tags } | Select-Object -Unique | Sort-Object)
+    $groups  = @("All groups") + @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique | Sort-Object)
+    $tags    = @("All tags") + @($Apps | ForEach-Object { $_.Tags } | Select-Object -Unique | Sort-Object)
+    $sources = @("All sources") + @($Apps | ForEach-Object { $_.ManagerLabel } | Select-Object -Unique | Sort-Object)
 
     $CmbGroup.ItemsSource = $groups
-    $CmbGroup.SelectedItem = if ($groups -contains $prevGroup) { $prevGroup } else { "All Groups" }
+    $CmbGroup.SelectedItem = if ($groups -contains $prevGroup) { $prevGroup } else { "All groups" }
 
     $CmbTag.ItemsSource = $tags
-    $CmbTag.SelectedItem = if ($tags -contains $prevTag) { $prevTag } else { "All Tags" }
+    $CmbTag.SelectedItem = if ($tags -contains $prevTag) { $prevTag } else { "All tags" }
+
+    $CmbSource.ItemsSource = $sources
+    $CmbSource.SelectedItem = if ($sources -contains $prevSource) { $prevSource } else { "All sources" }
 }
 
 $CollectionView = [System.Windows.Data.CollectionViewSource]::GetDefaultView($Apps)
 $GridApps.ItemsSource = $CollectionView
 
-# Shared state for event handlers (no $Script: scope, which is the global scope under iex)
-$State = @{ UpdatingHeader = $false; ScanRunspace = $null; ScanAsyncResult = $null; LastScan = $null }
+# Shared state for event handlers (no $Script: scope, which is the global scope under iex).
+# Local variables in handlers must never reuse these names: PowerShell names ignore case.
+$State = @{
+    UpdatingHeader  = $false
+    ScanRunspace    = $null
+    ScanAsyncResult = $null
+    LastScan        = $null
+    SetupName       = $null
+    SetupProcess    = $null
+    SetupFile       = $null
+}
+
 function Update-Status {
     $visible        = @($CollectionView)
     $visibleSel     = @($visible | Where-Object { $_.IsSelected }).Count
-    $selectedCount  = @($Apps | Where-Object { $_.IsSelected }).Count
+    $ticked         = @($Apps | Where-Object { $_.IsSelected })
     $installedCount = @($Apps | Where-Object { $_.InstallStatus -eq "Installed" }).Count
-    $TxtStatus.Text = "Showing $($visible.Count) apps  |  $installedCount installed  |  $selectedCount selected"
-    $BtnInstall.Content = "Install Selected ($selectedCount)"
-    $BtnInstall.IsEnabled = ($selectedCount -gt 0)
-    $BtnExport.IsEnabled  = ($selectedCount -gt 0)
+
+    $TxtStatus.Text = "Showing $($visible.Count) of $($Apps.Count) apps  |  $installedCount installed  |  $($ticked.Count) ticked"
+    $BtnInstall.Content = if ($ticked.Count -eq 1) { "Install 1 app" } else { "Install $($ticked.Count) apps" }
+    $BtnInstall.IsEnabled = ($ticked.Count -gt 0)
+    $BtnExport.IsEnabled  = ($ticked.Count -gt 0)
+    $PanelEmpty.Visibility = if ($visible.Count -eq 0) { 'Visible' } else { 'Collapsed' }
+
+    # Second footer line: what the ticked apps need, or a tip
+    $chocoCount = @($ticked | Where-Object { $_.ManagerLabel -eq 'Chocolatey' }).Count
+    $scoopCount = @($ticked | Where-Object { $_.ManagerLabel -eq 'Scoop' }).Count
+    $paidCount  = @($ticked | Where-Object { $_.IsPaid }).Count
+    $hintParts = New-Object System.Collections.Generic.List[string]
+    if ($chocoCount -gt 0) { $hintParts.Add("$chocoCount Chocolatey app(s) need one admin prompt") }
+    if ($scoopCount -gt 0) { $hintParts.Add("$scoopCount Scoop app(s) install for $env:USERNAME") }
+    if ($paidCount -gt 0)  { $hintParts.Add("$paidCount app(s) need a license") }
+    $TxtSelectionHint.Text = if ($hintParts.Count -gt 0) { ($hintParts -join '  |  ') }
+                             else { "Tip: double-click a row or press Space to tick it. Ctrl+F jumps to search." }
 
     # Keep the header checkbox in sync: all, none, or some of the visible rows
     if (-not $ChkHeaderSelect) { return }
@@ -3590,13 +4508,138 @@ function Confirm-PaidApps {
     return ($answer -eq [System.Windows.MessageBoxResult]::Yes)
 }
 
+# --- Package manager chips ----------------------------------------------------
+function Set-ManagerChip {
+    param($Dot, $StateText, $SetupButton, [bool]$Ready, [bool]$Busy, [string]$Version)
+    $conv = New-Object System.Windows.Media.BrushConverter
+    if ($Busy) {
+        $Dot.Fill = $conv.ConvertFromString('#F59E0B')
+        $StateText.Text = 'Installing...'
+        $SetupButton.Visibility = 'Collapsed'
+    }
+    elseif ($Ready) {
+        $Dot.Fill = $conv.ConvertFromString('#16A34A')
+        $StateText.Text = if ($Version) { "Ready ($Version)" } else { 'Ready' }
+        $SetupButton.Visibility = 'Collapsed'
+    }
+    else {
+        $Dot.Fill = $conv.ConvertFromString('#9CA3AF')
+        $StateText.Text = 'Not installed'
+        $SetupButton.Visibility = 'Visible'
+        $SetupButton.IsEnabled = ($null -eq $State.SetupProcess)
+    }
+}
+
+function Update-ManagerChips {
+    $scan = $State.LastScan
+    $wingetVer = if ($scan -and $scan.WingetVersion) { [string]$scan.WingetVersion } else { '' }
+    $chocoVer  = if ($scan -and $scan.ChocoVersion)  { 'v' + [string]$scan.ChocoVersion } else { '' }
+    $scoopVer  = if ($scan -and $scan.ScoopVersion)  { 'v' + [string]$scan.ScoopVersion } else { '' }
+    Set-ManagerChip -Dot $DotWinget -StateText $TxtWingetState -SetupButton $BtnSetupWinget `
+        -Ready (Test-WingetAvailable) -Busy ($State.SetupName -eq 'winget') -Version $wingetVer
+    Set-ManagerChip -Dot $DotChoco -StateText $TxtChocoState -SetupButton $BtnSetupChoco `
+        -Ready (Test-ChocoAvailable) -Busy ($State.SetupName -eq 'choco') -Version $chocoVer
+    Set-ManagerChip -Dot $DotScoop -StateText $TxtScoopState -SetupButton $BtnSetupScoop `
+        -Ready (Test-ScoopAvailable) -Busy ($State.SetupName -eq 'scoop') -Version $scoopVer
+}
+
+function Add-ManagerPaths {
+    # Let this window (and its next scan) find package managers installed a moment ago
+    $paths = @(
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'),
+        (Join-Path (Get-ChocoRoot) 'bin'),
+        (Join-Path (Get-ScoopRoot) 'shims')
+    )
+    foreach ($p in $paths) {
+        if ((Test-Path -LiteralPath $p) -and (($env:PATH -split ';') -notcontains $p)) { $env:PATH += ";$p" }
+    }
+    $chocoMachine = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
+    if ($chocoMachine) { $env:ChocolateyInstall = $chocoMachine }
+}
+
+function Start-ManagerSetup {
+    <#
+    .SYNOPSIS
+    Install winget, Chocolatey or Scoop in a separate PowerShell window. Does not block the GUI.
+    #>
+    param([ValidateSet('winget', 'choco', 'scoop')][string]$Which)
+
+    if ($State.SetupProcess) {
+        Show-Message -Text "Another package manager is being installed. Please wait until that window closes." -Title "Setup In Progress" | Out-Null
+        return
+    }
+
+    switch ($Which) {
+        'winget' {
+            $question = "Install winget (App Installer) for $env:USERNAME?`n`nA PowerShell window downloads it from Microsoft and installs it."
+            $code = "$BootstrapWingetCode`r`n`$ok = Ensure-WingetInstalled"
+            $elevate = $false
+        }
+        'choco' {
+            $question = "Install Chocolatey on this PC?`n`nA new administrator PowerShell window runs Chocolatey's official installer from community.chocolatey.org. Windows asks for admin rights first."
+            $code = "$BootstrapChocoCode`r`n`$ok = Ensure-ChocoInstalled"
+            $elevate = -not $IsElevated
+        }
+        'scoop' {
+            $question = "Install Scoop for $env:USERNAME?`n`nA PowerShell window runs Scoop's official installer from get.scoop.sh. If this user's PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires."
+            if ($IsElevated) {
+                $question += "`n`nThis window runs as administrator, so Scoop is installed with -RunAsAdmin into the profile of the account that approved it. Scoop recommends a normal (not elevated) window instead."
+            }
+            $code = "$BootstrapScoopCode`r`n`$ok = Ensure-ScoopInstalled"
+            $elevate = $false
+        }
+    }
+    $answer = Show-Message -Text $question -Title "Install package manager" -Buttons YesNo -Icon Question
+    if ($answer -ne [System.Windows.MessageBoxResult]::Yes) { return }
+
+    # Close by itself when it worked; stay open on errors so they can be read
+    $code += "`r`nif (`$ok) { Write-Host 'Done. This window closes in 5 seconds.' -ForegroundColor Green; Start-Sleep -Seconds 5 }"
+    $code += "`r`nelse { Read-Host 'Setup did not finish. Press Enter to close this window' }"
+    $setupFile = Join-Path $env:TEMP ("BatchInstaller_setup_{0}_{1}.ps1" -f $Which, [guid]::NewGuid().ToString('N'))
+    Set-Content -LiteralPath $setupFile -Value $code -Encoding UTF8
+
+    $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$setupFile`"")
+    try {
+        $proc = if ($elevate) { Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -PassThru -ErrorAction Stop }
+                else { Start-Process powershell.exe -ArgumentList $psArgs -PassThru -ErrorAction Stop }
+    }
+    catch {
+        Remove-Item -LiteralPath $setupFile -Force -ErrorAction SilentlyContinue
+        Show-Message -Text "The setup window did not start:`n$($_.Exception.Message)" -Title "Setup Not Started" -Icon Warning | Out-Null
+        return
+    }
+
+    $State.SetupName    = $Which
+    $State.SetupProcess = $proc
+    $State.SetupFile    = $setupFile
+    Update-ManagerChips
+
+    # Poll once a second; when the window closes, refresh the chips and the install status
+    $setupTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $setupTimer.Interval = [TimeSpan]::FromSeconds(1)
+    $setupTimer.Add_Tick({
+        $setupDone = $true
+        try { if ($State.SetupProcess) { $setupDone = $State.SetupProcess.HasExited } } catch {}
+        if (-not $setupDone) { return }
+        $this.Stop()
+        Remove-Item -LiteralPath $State.SetupFile -Force -ErrorAction SilentlyContinue
+        $State.SetupName    = $null
+        $State.SetupProcess = $null
+        $State.SetupFile    = $null
+        Add-ManagerPaths
+        Update-ManagerChips
+        Start-InstalledAppsScan
+    })
+    $setupTimer.Start()
+}
+
 # --- Background scan of installed packages ------------------------------------
 
 function Start-InstalledAppsScan {
     if ($State.ScanRunspace -and -not $State.ScanAsyncResult.IsCompleted) { return }
 
     $BtnRefreshInstalled.IsEnabled = $false
-    $BtnRefreshInstalled.Content = "Scanning..."
+    $BtnRefreshInstalled.Content = "Checking..."
     foreach ($app in $Apps) {
         $app.InstallStatus = "Checking..."
         $app.StatusColor   = "#6B7280"
@@ -3631,9 +4674,10 @@ function Start-InstalledAppsScan {
         }
 
         $BtnRefreshInstalled.IsEnabled = $true
-        $BtnRefreshInstalled.Content = "Refresh Status"
+        $BtnRefreshInstalled.Content = "Refresh status"
         $CollectionView.Refresh()   # the status filter depends on the new values
         Update-Status
+        Update-ManagerChips
     })
     $timer.Start()
 }
@@ -3647,18 +4691,15 @@ function Invoke-PresetSelection {
 
     $skipInstalled = [bool]$ChkSkipInstalledPreset.IsChecked
     if ($skipInstalled -and @($Apps | Where-Object { $_.InstallStatus -eq "Checking..." }).Count -gt 0) {
-        Show-Message -Text "Still checking which apps are installed. Please try the preset again when the scan finishes." -Title "Scan In Progress" | Out-Null
+        Show-Message -Text "Still checking which apps are installed. Please try the preset again when the check finishes." -Title "Check In Progress" | Out-Null
         return
     }
 
     $lookupSet = @{}
     foreach ($id in $preset.Ids) { $lookupSet[$id.ToLowerInvariant()] = $true }
 
-    # Reset filters so selected apps are clearly visible
-    $TxtSearch.Text = ""
-    $CmbGroup.SelectedIndex = 0
-    $CmbTag.SelectedIndex = 0
-    $CmbStatus.SelectedIndex = 0
+    # Clear filters so the ticked apps are visible
+    Reset-Filters
 
     $matchedCount = 0
     $skippedCount = 0
@@ -3670,6 +4711,8 @@ function Invoke-PresetSelection {
         else { $app.IsSelected = $false }
     }
 
+    # Show the preset's apps on top: tick "Ticked only" so the list is short
+    if ($matchedCount -gt 0) { $ChkSelectedOnly.IsChecked = $true }
     $CollectionView.Refresh()
     Update-Status
 
@@ -3678,20 +4721,13 @@ function Invoke-PresetSelection {
     }
 }
 
+$chipStyle = $Window.FindResource('BtnChip')
 foreach ($preset in $PresetProfiles.Values) {
     $btn = New-Object System.Windows.Controls.Button
-    $btn.Content     = $preset.Label
-    $btn.Tag         = $preset.Key
-    $btn.Height      = 28
-    $btn.Padding     = New-Object System.Windows.Thickness(12, 0, 12, 0)
-    $btn.Margin      = New-Object System.Windows.Thickness(0, 0, 8, 0)
-    $btn.Background  = [System.Windows.Media.Brushes]::White
-    $btn.Foreground  = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#1E3A8A")
-    $btn.BorderBrush = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#93C5FD")
-    $btn.FontWeight  = [System.Windows.FontWeights]::SemiBold
-    $btn.FontSize    = 12
-    $btn.Cursor      = [System.Windows.Input.Cursors]::Hand
-    $btn.ToolTip     = "$($preset.Ids.Count) app(s)"
+    $btn.Style   = $chipStyle
+    $btn.Content = "$($preset.Label)  ($($preset.Ids.Count))"
+    $btn.Tag     = $preset.Key
+    $btn.ToolTip = "Tick the $($preset.Ids.Count) app(s) in this preset (replaces your current ticks)"
     # $this is the clicked button, so no loop variable is captured
     $btn.Add_Click({ Invoke-PresetSelection -PresetKey ([string]$this.Tag) })
     [void]$PresetPanel.Children.Add($btn)
@@ -3701,13 +4737,16 @@ foreach ($preset in $PresetProfiles.Values) {
 $CollectionView.Filter = {
     param($item)
     $searchText     = $TxtSearch.Text.Trim().ToLowerInvariant()
-    $selectedGroup  = $CmbGroup.SelectedItem
-    $selectedTag    = $CmbTag.SelectedItem
-    $selectedStatus = $CmbStatus.SelectedItem
+    $selectedGroup  = [string]$CmbGroup.SelectedItem
+    $selectedTag    = [string]$CmbTag.SelectedItem
+    $selectedStatus = [string]$CmbStatus.SelectedItem
+    $selectedSource = [string]$CmbSource.SelectedItem
 
-    if ($selectedGroup -and $selectedGroup -ne "All Groups" -and $item.Group -ne $selectedGroup) { return $false }
-    if ($selectedTag -and $selectedTag -ne "All Tags" -and ($item.Tags -notcontains $selectedTag)) { return $false }
-    if ($selectedStatus -and $selectedStatus -ne "All Statuses" -and $item.InstallStatus -ne $selectedStatus) { return $false }
+    if ($ChkSelectedOnly.IsChecked -and -not $item.IsSelected) { return $false }
+    if ($selectedGroup -and $selectedGroup -ne "All groups" -and $item.Group -ne $selectedGroup) { return $false }
+    if ($selectedTag -and $selectedTag -ne "All tags" -and ($item.Tags -notcontains $selectedTag)) { return $false }
+    if ($selectedStatus -and $selectedStatus -ne "All statuses" -and $item.InstallStatus -ne $selectedStatus) { return $false }
+    if ($selectedSource -and $selectedSource -ne "All sources" -and $item.ManagerLabel -ne $selectedSource) { return $false }
 
     if ($searchText) {
         $hit = ([string]$item.Name).ToLowerInvariant().Contains($searchText) -or
@@ -3717,6 +4756,39 @@ $CollectionView.Filter = {
         if (-not $hit) { return $false }
     }
     return $true
+}
+
+function Reset-Filters {
+    $SearchTimer.Stop()
+    $TxtSearch.Text = ""
+    $CmbGroup.SelectedIndex = 0
+    $CmbTag.SelectedIndex = 0
+    $CmbStatus.SelectedIndex = 0
+    $CmbSource.SelectedIndex = 0
+    $ChkSelectedOnly.IsChecked = $false
+    $CollectionView.Refresh()
+    Update-Status
+}
+
+function Switch-CurrentRow {
+    # Tick or untick the row that has focus in the grid
+    $current = $GridApps.SelectedItem
+    if ($null -eq $current) { return }
+    $current.IsSelected = -not $current.IsSelected
+    Update-Status
+}
+
+function Get-VisualAncestor {
+    # Walk up from a clicked element to the first parent of a given WPF type
+    param($Start, [type]$Type)
+    $node = $Start
+    while ($node -and -not ($node -is $Type)) {
+        if ($node -is [System.Windows.Media.Visual] -or $node -is [System.Windows.Media.Media3D.Visual3D]) {
+            $node = [System.Windows.Media.VisualTreeHelper]::GetParent($node)
+        }
+        else { $node = [System.Windows.LogicalTreeHelper]::GetParent($node) }
+    }
+    return $node
 }
 
 # ==============================================================================
@@ -3731,23 +4803,28 @@ $SearchTimer.Add_Tick({
     $CollectionView.Refresh()
     Update-Status
 })
-$TxtSearch.Add_TextChanged({ $SearchTimer.Stop(); $SearchTimer.Start() })
+$TxtSearch.Add_TextChanged({
+    $TxtSearchHint.Visibility = if ([string]::IsNullOrEmpty($TxtSearch.Text)) { 'Visible' } else { 'Collapsed' }
+    $SearchTimer.Stop(); $SearchTimer.Start()
+})
+$TxtSearch.Add_KeyDown({
+    param($sender, $e)
+    if ($e.Key -eq [System.Windows.Input.Key]::Escape) { $TxtSearch.Text = ""; $e.Handled = $true }
+    elseif ($e.Key -eq [System.Windows.Input.Key]::Down) { $GridApps.Focus() | Out-Null; $e.Handled = $true }
+})
 
 $CmbGroup.Add_SelectionChanged({ $CollectionView.Refresh(); Update-Status })
 $CmbTag.Add_SelectionChanged({ $CollectionView.Refresh(); Update-Status })
 $CmbStatus.Add_SelectionChanged({ $CollectionView.Refresh(); Update-Status })
+$CmbSource.Add_SelectionChanged({ $CollectionView.Refresh(); Update-Status })
+$ChkSelectedOnly.Add_Checked({ $CollectionView.Refresh(); Update-Status })
+$ChkSelectedOnly.Add_Unchecked({ $CollectionView.Refresh(); Update-Status })
 
-$BtnReset.Add_Click({
-    $SearchTimer.Stop()
-    $TxtSearch.Text = ""
-    $CmbGroup.SelectedIndex = 0
-    $CmbTag.SelectedIndex = 0
-    $CmbStatus.SelectedIndex = 0
-    $CollectionView.Refresh()
-    Update-Status
-})
-
+$BtnReset.Add_Click({ Reset-Filters })
 $BtnRefreshInstalled.Add_Click({ Start-InstalledAppsScan })
+$BtnSetupWinget.Add_Click({ Start-ManagerSetup -Which 'winget' })
+$BtnSetupChoco.Add_Click({ Start-ManagerSetup -Which 'choco' })
+$BtnSetupScoop.Add_Click({ Start-ManagerSetup -Which 'scoop' })
 
 $BtnSelectVisible.Add_Click({
     foreach ($item in $CollectionView) { $item.IsSelected = $true }
@@ -3756,7 +4833,7 @@ $BtnSelectVisible.Add_Click({
 
 if ($ChkHeaderSelect) { $ChkHeaderSelect.Add_Click({
     if ($State.UpdatingHeader) { return }
-    # From "none" or "some selected" a click selects all visible rows; from "all" it clears them
+    # From "none" or "some ticked" a click ticks all visible rows; from "all" it clears them
     $selectAll = [bool]$ChkHeaderSelect.IsChecked
     foreach ($item in $CollectionView) { $item.IsSelected = $selectAll }
     Update-Status
@@ -3764,6 +4841,7 @@ if ($ChkHeaderSelect) { $ChkHeaderSelect.Add_Click({
 
 $BtnDeselectAll.Add_Click({
     foreach ($item in $Apps) { $item.IsSelected = $false }
+    if ($ChkSelectedOnly.IsChecked) { $CollectionView.Refresh() }
     Update-Status
 })
 
@@ -3771,15 +4849,49 @@ $BtnDeselectAll.Add_Click({
 $GridApps.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::CheckedEvent, [System.Windows.RoutedEventHandler]{ Update-Status })
 $GridApps.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::UncheckedEvent, [System.Windows.RoutedEventHandler]{ Update-Status })
 
+# Double-click a row (not the header or the checkbox) to tick it
+$GridApps.Add_MouseDoubleClick({
+    param($sender, $e)
+    $source = $e.OriginalSource
+    if (Get-VisualAncestor -Start $source -Type ([System.Windows.Controls.Primitives.ToggleButton])) { return }
+    if (-not (Get-VisualAncestor -Start $source -Type ([System.Windows.Controls.DataGridRow]))) { return }
+    Switch-CurrentRow
+    $e.Handled = $true
+})
+
+# Space ticks the current row
+$GridApps.Add_PreviewKeyDown({
+    param($sender, $e)
+    if ($e.Key -eq [System.Windows.Input.Key]::Space) { Switch-CurrentRow; $e.Handled = $true }
+})
+
+# Ctrl+F jumps to the search box
+$Window.Add_PreviewKeyDown({
+    param($sender, $e)
+    $ctrl = ([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0
+    if ($ctrl -and $e.Key -eq [System.Windows.Input.Key]::F) {
+        $TxtSearch.Focus() | Out-Null
+        $TxtSearch.SelectAll()
+        $e.Handled = $true
+    }
+})
+
 $BtnAbout.Add_Click({
-    # Uses the last scan result, so the UI thread never waits on winget
-    $wingetStatus = if ($State.LastScan -and $State.LastScan.WingetAvailable) {
-        if ($State.LastScan.WingetVersion) { "Installed ($($State.LastScan.WingetVersion))" } else { "Installed" }
-    } elseif (Test-WingetAvailable) { "Installed (version not read yet)" } else { "Not Installed" }
+    # Uses the last scan result, so the UI thread never waits on a package manager
+    $scan = $State.LastScan
+    $wingetStatus = if ($scan -and $scan.WingetAvailable) {
+        if ($scan.WingetVersion) { "Installed ($($scan.WingetVersion))" } else { "Installed" }
+    } elseif (Test-WingetAvailable) { "Installed (version not read yet)" } else { "Not installed" }
+    $chocoStatus = if (Test-ChocoAvailable) {
+        if ($scan -and $scan.ChocoVersion) { "Installed (v$($scan.ChocoVersion), $($scan.ChocoIds.Count) packages)" } else { "Installed" }
+    } else { "Not installed" }
+    $scoopStatus = if (Test-ScoopAvailable) {
+        if ($scan -and $scan.ScoopVersion) { "Installed (v$($scan.ScoopVersion), $($scan.ScoopIds.Count) apps)" } else { "Installed" }
+    } else { "Not installed" }
 
     $groupCount     = @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique).Count
     $installedCount = @($Apps | Where-Object { $_.InstallStatus -eq "Installed" }).Count
-    $selectedCount  = @($Apps | Where-Object { $_.IsSelected }).Count
+    $tickedCount    = @($Apps | Where-Object { $_.IsSelected }).Count
     $elevation      = if ($IsElevated) { "Administrator" } else { "Standard user" }
 
     $aboutText = @"
@@ -3787,19 +4899,24 @@ $ScriptName
 Version: $ScriptVersion ($ScriptReleaseDate)
 Runtime: PowerShell $($PSVersionTable.PSVersion.ToString()) (WPF), $elevation
 
-Environment & Catalog Summary:
-- winget Status: $wingetStatus
-- Catalog: $CatalogLabel
-- Total Packages: $($Apps.Count) apps across $groupCount groups
-- Detected on System: $installedCount installed
-- Currently Selected: $selectedCount app(s)
+Package managers:
+- winget: $wingetStatus
+- Chocolatey: $chocoStatus
+- Scoop: $scoopStatus
 
-Capabilities:
-- Live installation detection with installed versions (winget & pip)
-- Presets and app list loaded from catalog.json
-- Multi-criteria filtering (Keyword, Group, Tag, Install Status)
-- Automatic winget detection & bootstrap installer
-- UniGetUI JSON import & standalone .ps1 script export with result summary
+Catalog:
+- Source: $CatalogLabel
+- $($Apps.Count) apps across $groupCount groups
+- $installedCount installed on this PC, $tickedCount ticked
+
+What it does:
+- Shows which apps are installed, with versions (winget, pip, Chocolatey, Scoop)
+- Installs winget, Chocolatey and Scoop when you press their Install button,
+  or by itself when a ticked app needs them
+- Presets and the app list come from catalog.json
+- Imports UniGetUI lists and exports .json lists or standalone .ps1 install scripts
+
+Keyboard: Ctrl+F search, Esc clear search, Space or double-click to tick a row.
 "@
     Show-Message -Text $aboutText -Title "About $ScriptName" | Out-Null
 })
@@ -3807,7 +4924,7 @@ Capabilities:
 $BtnImport.Add_Click({
     $openDialog = New-Object Microsoft.Win32.OpenFileDialog
     $openDialog.Title  = "Select UniGetUI JSON Export File"
-    $openDialog.Filter = "JSON Files (*.json)|*.json|All Files (*.*)|*.*"
+    $openDialog.Filter = "UniGetUI lists (*.json;*.ubundle)|*.json;*.ubundle|All Files (*.*)|*.*"
     if ($openDialog.ShowDialog() -ne $true) { return }
 
     try {
@@ -3819,20 +4936,25 @@ $BtnImport.Add_Click({
         $skipped = New-Object System.Collections.Generic.List[string]
         foreach ($pkg in @($rawJson.packages)) {
             $pkgId = [string]$pkg.Id
+            $pkgManager = if ($pkg.ManagerName) { ([string]$pkg.ManagerName).ToLowerInvariant() } else { "winget" }
             if (-not (Test-PackageIdSafe $pkgId)) {
                 $skipped.Add($(if ([string]::IsNullOrWhiteSpace($pkgId)) { "<missing Id>" } else { $pkgId }))
+                continue
+            }
+            if (@('winget', 'pip', 'choco', 'chocolatey', 'scoop') -notcontains $pkgManager) {
+                $skipped.Add("$pkgId (manager '$($pkg.ManagerName)' is not supported)")
                 continue
             }
             $parsed.Add([PSCustomObject]@{
                 Id      = $pkgId
                 Name    = [string]$pkg.Name
-                Manager = $(if ($pkg.ManagerName) { [string]$pkg.ManagerName } else { "winget" })
-                Source  = $(if ($pkg.Source) { [string]$pkg.Source } else { "winget" })
+                Manager = $pkgManager
+                Source  = $(if ($pkg.Source) { [string]$pkg.Source } else { $pkgManager })
             })
         }
-        if ($parsed.Count -eq 0) { throw "No package in the file has a usable Id ($($skipped.Count) skipped)." }
+        if ($parsed.Count -eq 0) { throw "No package in the file can be used ($($skipped.Count) skipped)." }
 
-        $modeChoice = Show-Message -Text "Found $($parsed.Count) valid package(s) in JSON ($($skipped.Count) skipped).`n`n- Click YES to REPLACE the current list (and auto-select imported apps).`n- Click NO to MERGE new packages into the current list.`n- Click CANCEL to abort." -Title "Import Mode" -Buttons YesNoCancel -Icon Question
+        $modeChoice = Show-Message -Text "Found $($parsed.Count) usable package(s) in the file ($($skipped.Count) skipped).`n`n- Yes: REPLACE the current list and tick the imported apps.`n- No: ADD new packages to the current list and tick them.`n- Cancel: do nothing." -Title "Import Mode" -Buttons YesNoCancel -Icon Question
         if ($modeChoice -eq [System.Windows.MessageBoxResult]::Cancel) { return }
 
         if ($modeChoice -eq [System.Windows.MessageBoxResult]::Yes) { $Apps.Clear() }
@@ -3853,12 +4975,12 @@ $BtnImport.Add_Click({
         Start-InstalledAppsScan
 
         if ($skipped.Count -gt 0) {
-            $preview = ($skipped | Select-Object -First 10) -join "`n"
-            Show-Message -Text "$($skipped.Count) package(s) were skipped because their Id is missing or contains characters that are not allowed:`n`n$preview" -Title "Some Packages Skipped" -Icon Warning | Out-Null
+            $preview = ($skipped | Select-Object -First 12) -join "`n"
+            Show-Message -Text "$($skipped.Count) package(s) were skipped (Id missing, characters that are not allowed, or a package manager this tool does not use):`n`n$preview" -Title "Some Packages Skipped" -Icon Warning | Out-Null
         }
     }
     catch {
-        Show-Message -Text "Failed to import JSON file:`n$($_.Exception.Message)" -Title "Import Error" -Icon Error | Out-Null
+        Show-Message -Text "Failed to import the file:`n$($_.Exception.Message)" -Title "Import Error" -Icon Error | Out-Null
     }
 })
 
@@ -3867,8 +4989,8 @@ $BtnExport.Add_Click({
     if ($selectedApps.Count -eq 0) { return }
 
     $saveDialog = New-Object Microsoft.Win32.SaveFileDialog
-    $saveDialog.Title    = "Export Selected Applications ($($selectedApps.Count) apps)"
-    $saveDialog.Filter   = "UniGetUI Export JSON (*.json)|*.json|Standalone Silent Install Script (*.ps1)|*.ps1"
+    $saveDialog.Title    = "Export Ticked Applications ($($selectedApps.Count) apps)"
+    $saveDialog.Filter   = "UniGetUI Export JSON (*.json)|*.json|Standalone Install Script (*.ps1)|*.ps1"
     $saveDialog.FileName = "Selected-Apps-$(Get-Date -Format 'yyyyMMdd')"
     if ($saveDialog.ShowDialog() -ne $true) { return }
 
@@ -3893,7 +5015,7 @@ $BtnExport.Add_Click({
             if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action "export them")) { return }
             Get-InstallScriptContent -SelectedList $selectedApps -Silent | Out-File -FilePath $filePath -Encoding UTF8
         }
-        Show-Message -Text "Successfully exported $($selectedApps.Count) application(s) to:`n$filePath" -Title "Export Complete" | Out-Null
+        Show-Message -Text "Exported $($selectedApps.Count) application(s) to:`n$filePath" -Title "Export Complete" | Out-Null
     }
     catch {
         Show-Message -Text "Export failed:`n$($_.Exception.Message)" -Title "Export Error" -Icon Error | Out-Null
@@ -3905,8 +5027,23 @@ $BtnInstall.Add_Click({
     if ($selectedApps.Count -eq 0) { return }
 
     $runAsAdmin = [bool]$ChkRunAsAdmin.IsChecked -and -not $IsElevated
-    $mode = if ($runAsAdmin) { "as administrator (one admin prompt)" } else { "as $env:USERNAME" }
-    $confirm = Show-Message -Text "Proceed to install $($selectedApps.Count) selected application(s) in a new PowerShell window, $mode?" -Title "Confirm Batch Installation" -Buttons YesNo -Icon Question
+    $mode = if ($runAsAdmin -or $IsElevated) { "as administrator" } else { "as $env:USERNAME" }
+    $chocoTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Chocolatey' }).Count
+    $scoopTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Scoop' }).Count
+
+    $confirmText = "Install $($selectedApps.Count) app(s) in a new PowerShell window, $mode?"
+    if ($chocoTicked -gt 0) {
+        $confirmText += "`n`n- $chocoTicked app(s) use Chocolatey. They install together in one administrator window"
+        if (-not (Test-ChocoAvailable)) { $confirmText += ", after Chocolatey itself is installed" }
+        $confirmText += "."
+    }
+    if ($scoopTicked -gt 0) {
+        $scoopUser = if ($runAsAdmin -or $IsElevated) { "the administrator account" } else { $env:USERNAME }
+        $confirmText += "`n`n- $scoopTicked app(s) use Scoop and install for $scoopUser"
+        if (-not (Test-ScoopAvailable)) { $confirmText += ", after Scoop itself is installed" }
+        $confirmText += "."
+    }
+    $confirm = Show-Message -Text $confirmText -Title "Confirm Installation" -Buttons YesNo -Icon Question
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
     if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action "install them")) { return }
 
@@ -3929,11 +5066,16 @@ $BtnInstall.Add_Click({
 # ==============================================================================
 Refresh-FilterDropdowns
 Update-Status
+Update-ManagerChips
 $Window.Add_ContentRendered({
     Start-InstalledAppsScan
     if ($Catalog.Problems.Count -gt 0) {
         $list = ($Catalog.Problems | Select-Object -First 15) -join "`n"
         Show-Message -Text "catalog.json has $($Catalog.Problems.Count) problem(s). The app still works; bad entries were skipped.`n`n$list" -Title "Catalog Warnings" -Icon Warning | Out-Null
+    }
+    if (-not (Test-WingetAvailable)) {
+        # Same as pressing Install on the winget chip; asks first
+        Start-ManagerSetup -Which 'winget'
     }
 })
 $Window.ShowDialog() | Out-Null
