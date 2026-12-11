@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Windows Software Batch Installer v2.1.0 - single-file edition for irm | iex.
+Windows Software Batch Installer v2.1.1 - single-file edition for irm | iex.
 
 .DESCRIPTION
 Pick apps in a GUI and install them with winget, pip, Chocolatey or Scoop. Everything is in
@@ -57,8 +57,8 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 # ==============================================================================
 
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "2.1.0"
-$ScriptReleaseDate = "2026-12-11"
+$ScriptVersion     = "2.1.1"
+$ScriptReleaseDate = "2026-12-12"
 $ScriptAuthor      = "Nam Hoang"
 
 
@@ -1696,6 +1696,20 @@ $EmbeddedCatalogJson = @'
       ]
     },
     {
+      "id": "cyberchef",
+      "name": "CyberChef",
+      "manager": "choco",
+      "source": "chocolatey",
+      "group": "Development & IDEs",
+      "tags": [
+        "dev",
+        "data",
+        "security",
+        "chocolatey"
+      ],
+      "note": "Encode, decode and analyse data in the browser (GCHQ). Installed with Chocolatey."
+    },
+    {
       "id": "Bitwarden.Bitwarden",
       "name": "Bitwarden",
       "manager": "winget",
@@ -2431,6 +2445,19 @@ $EmbeddedCatalogJson = @'
       "note": "No security updates since 2016; install only if an old app needs it"
     },
     {
+      "id": "vb-cable",
+      "name": "VB-CABLE Virtual Audio Device",
+      "manager": "choco",
+      "source": "chocolatey",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "driver",
+        "chocolatey"
+      ],
+      "note": "Virtual audio cable driver. Windows may need a restart before it works. Installed with Chocolatey."
+    },
+    {
       "id": "Microsoft.Office",
       "name": "Microsoft 365 Apps for enterprise",
       "manager": "winget",
@@ -2623,6 +2650,19 @@ $EmbeddedCatalogJson = @'
         "cli",
         "open-source"
       ]
+    },
+    {
+      "id": "officeribbonxeditor",
+      "name": "Office RibbonX Editor",
+      "manager": "choco",
+      "source": "chocolatey",
+      "group": "Office & Documents",
+      "tags": [
+        "office",
+        "dev",
+        "chocolatey"
+      ],
+      "note": "Edit the custom ribbon (customUI XML) inside Office files. Installed with Chocolatey."
     },
     {
       "id": "Microsoft.PowerToys",
@@ -3772,7 +3812,8 @@ $EmbeddedCatalogJson = @'
         "Microsoft.WSL",
         "OpenJS.NodeJS.LTS",
         "astral-sh.uv",
-        "Anthropic.ClaudeCode"
+        "Anthropic.ClaudeCode",
+        "DBBrowserForSQLite.DBBrowserForSQLite"
       ]
     }
   ]
