@@ -1062,6 +1062,43 @@ $EmbeddedCatalogJson = @'
       ]
     },
     {
+      "id": "9NT1R1C2HH7J",
+      "name": "ChatGPT",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "assistant",
+        "openai"
+      ]
+    },
+    {
+      "id": "OpenAI.Codex",
+      "name": "Codex CLI",
+      "manager": "winget",
+      "source": "winget",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "cli",
+        "coding",
+        "openai"
+      ]
+    },
+    {
+      "id": "Anomaly.OpenCode",
+      "name": "OpenCode",
+      "manager": "winget",
+      "source": "winget",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "cli",
+        "coding"
+      ]
+    },
+    {
       "id": "Brave.Brave",
       "name": "Brave",
       "manager": "winget",
@@ -1144,6 +1181,91 @@ $EmbeddedCatalogJson = @'
         "privacy",
         "dns"
       ]
+    },
+    {
+      "id": "Hibbiki.Chromium",
+      "name": "Chromium",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "chromium",
+        "open-source"
+      ]
+    },
+    {
+      "id": "LibreWolf.LibreWolf",
+      "name": "LibreWolf",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "firefox"
+      ]
+    },
+    {
+      "id": "TorProject.TorBrowser",
+      "name": "Tor Browser",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "tor"
+      ]
+    },
+    {
+      "id": "eloston.ungoogled-chromium",
+      "name": "Ungoogled Chromium",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "chromium"
+      ]
+    },
+    {
+      "id": "Waterfox.Waterfox",
+      "name": "Waterfox",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "firefox"
+      ]
+    },
+    {
+      "id": "Zen-Team.Zen-Browser",
+      "name": "Zen Browser",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "firefox"
+      ]
+    },
+    {
+      "id": "CocCoc.CocCoc",
+      "name": "Coc Coc",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "chromium",
+        "vietnamese"
+      ],
+      "note": "winget installs an older build; the browser updates itself after install"
     },
     {
       "id": "Discord.Discord",
@@ -1291,6 +1413,30 @@ $EmbeddedCatalogJson = @'
         "legacy"
       ],
       "note": "Retired by Microsoft in 2025; use Microsoft Teams instead"
+    },
+    {
+      "id": "Rakuten.Viber",
+      "name": "Viber",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "chat",
+        "voice",
+        "messaging"
+      ]
+    },
+    {
+      "id": "9NKSQGP7F2NH",
+      "name": "WhatsApp",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Communication & Social",
+      "tags": [
+        "chat",
+        "messaging",
+        "meta"
+      ]
     },
     {
       "id": "Microsoft.VisualStudioCode",
@@ -1710,6 +1856,91 @@ $EmbeddedCatalogJson = @'
       "note": "Encode, decode and analyse data in the browser (GCHQ). Installed with Chocolatey."
     },
     {
+      "id": "Kitware.CMake",
+      "name": "CMake",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "build",
+        "c++",
+        "cli"
+      ]
+    },
+    {
+      "id": "Neovim.Neovim",
+      "name": "Neovim",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "editor",
+        "vim",
+        "terminal"
+      ]
+    },
+    {
+      "id": "JanDeDobbeleer.OhMyPosh",
+      "name": "Oh My Posh",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "prompt",
+        "shell",
+        "terminal"
+      ]
+    },
+    {
+      "id": "Starship.Starship",
+      "name": "Starship",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "prompt",
+        "shell",
+        "terminal"
+      ]
+    },
+    {
+      "id": "Rustlang.Rust.MSVC",
+      "name": "Rust (MSVC)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "rust",
+        "compiler",
+        "language"
+      ],
+      "note": "Fixed toolchain; Rustup (already in the list) manages and updates toolchains instead"
+    },
+    {
+      "id": "Microsoft.NuGet",
+      "name": "NuGet CLI",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "dotnet",
+        "package-manager",
+        "cli"
+      ]
+    },
+    {
+      "id": "Microsoft.PowerShell",
+      "name": "PowerShell 7",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "shell",
+        "scripting",
+        "microsoft"
+      ]
+    },
+    {
       "id": "Bitwarden.Bitwarden",
       "name": "Bitwarden",
       "manager": "winget",
@@ -1973,6 +2204,54 @@ $EmbeddedCatalogJson = @'
         "torrent",
         "p2p",
         "open-source"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.TCPView",
+      "name": "TCPView",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "network",
+        "sysinternals",
+        "connections"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.RDCMan",
+      "name": "Remote Desktop Connection Manager",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "rdp",
+        "remote",
+        "sysinternals"
+      ]
+    },
+    {
+      "id": "Insecure.Nmap",
+      "name": "Nmap",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "network",
+        "scanner",
+        "security"
+      ]
+    },
+    {
+      "id": "OpenVPNTechnologies.OpenVPNConnect",
+      "name": "OpenVPN Connect",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "vpn",
+        "openvpn",
+        "client"
       ]
     },
     {
@@ -2458,6 +2737,89 @@ $EmbeddedCatalogJson = @'
       "note": "Virtual audio cable driver. Windows may need a restart before it works. Installed with Chocolatey."
     },
     {
+      "id": "AIMP.AIMP",
+      "name": "AIMP",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "music",
+        "player",
+        "audio"
+      ]
+    },
+    {
+      "id": "AdrienAllard.FileConverter",
+      "name": "File Converter",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "converter",
+        "context-menu",
+        "open-source"
+      ]
+    },
+    {
+      "id": "IrfanSkiljan.IrfanView",
+      "name": "IrfanView",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "image-viewer",
+        "photos",
+        "lightweight"
+      ]
+    },
+    {
+      "id": "KDE.Krita",
+      "name": "Krita",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "painting",
+        "drawing",
+        "open-source"
+      ]
+    },
+    {
+      "id": "shinchiro.mpv",
+      "name": "mpv",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video",
+        "player",
+        "open-source"
+      ]
+    },
+    {
+      "id": "dotPDN.PaintDotNet",
+      "name": "Paint.NET",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "image-editor",
+        "raster"
+      ]
+    },
+    {
+      "id": "ShareX.ShareX",
+      "name": "ShareX",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "screenshot",
+        "screen-recorder",
+        "open-source"
+      ]
+    },
+    {
       "id": "Microsoft.Office",
       "name": "Microsoft 365 Apps for enterprise",
       "manager": "winget",
@@ -2663,6 +3025,65 @@ $EmbeddedCatalogJson = @'
         "chocolatey"
       ],
       "note": "Edit the custom ribbon (customUI XML) inside Office files. Installed with Chocolatey."
+    },
+    {
+      "id": "Adobe.Acrobat.Reader.64-bit",
+      "name": "Adobe Acrobat Reader",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "pdf",
+        "reader",
+        "adobe"
+      ]
+    },
+    {
+      "id": "Foxit.FoxitReader",
+      "name": "Foxit PDF Reader",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "pdf",
+        "reader"
+      ]
+    },
+    {
+      "id": "Joplin.Joplin",
+      "name": "Joplin",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "notes",
+        "markdown",
+        "sync"
+      ]
+    },
+    {
+      "id": "DigitalScholar.Zotero",
+      "name": "Zotero",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "research",
+        "citations",
+        "references"
+      ]
+    },
+    {
+      "id": "Logseq.Logseq",
+      "name": "Logseq",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "notes",
+        "outliner",
+        "pkm"
+      ]
     },
     {
       "id": "Microsoft.PowerToys",
@@ -2955,6 +3376,42 @@ $EmbeddedCatalogJson = @'
       ]
     },
     {
+      "id": "Google.GoogleDrive",
+      "name": "Google Drive",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "cloud",
+        "sync",
+        "google"
+      ]
+    },
+    {
+      "id": "M2Team.NanaZip",
+      "name": "NanaZip",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "archive",
+        "zip",
+        "compression"
+      ]
+    },
+    {
+      "id": "Giorgiotani.Peazip",
+      "name": "PeaZip",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "archive",
+        "zip",
+        "compression"
+      ]
+    },
+    {
       "id": "Microsoft.Sysinternals.ProcessExplorer",
       "name": "Process Explorer",
       "manager": "winget",
@@ -3175,6 +3632,92 @@ $EmbeddedCatalogJson = @'
       "paid": true
     },
     {
+      "id": "Microsoft.Sysinternals.Autoruns",
+      "name": "Autoruns",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "startup",
+        "sysinternals",
+        "diagnostics"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.ProcessMonitor",
+      "name": "Process Monitor",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "monitoring",
+        "sysinternals",
+        "debugging"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.PsTools",
+      "name": "PsTools",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "sysinternals",
+        "cli",
+        "admin"
+      ]
+    },
+    {
+      "id": "CodingWondersSoftware.DISMTools.Stable",
+      "name": "DISMTools",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "dism",
+        "windows-image",
+        "deployment"
+      ]
+    },
+    {
+      "id": "Nlitesoft.NTLite",
+      "name": "NTLite",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "windows-image",
+        "deployment",
+        "customize"
+      ],
+      "note": "Free for personal use; paid licenses unlock more features"
+    },
+    {
+      "id": "9PGZKJC81Q7J",
+      "name": "Cinebench",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "System & Hardware",
+      "tags": [
+        "benchmark",
+        "cpu",
+        "maxon"
+      ],
+      "note": "Current Cinebench release (2024 or later) from the Microsoft Store"
+    },
+    {
+      "id": "Guru3D.Afterburner",
+      "name": "MSI Afterburner",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "gpu",
+        "overclocking",
+        "monitoring"
+      ]
+    },
+    {
       "id": "Valve.Steam",
       "name": "Steam",
       "manager": "winget",
@@ -3332,6 +3875,54 @@ $EmbeddedCatalogJson = @'
         "legacy"
       ],
       "note": "Bethesda retired this launcher in 2022 and moved its games to Steam"
+    },
+    {
+      "id": "Cemu.Cemu",
+      "name": "Cemu",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "emulator",
+        "wii-u",
+        "nintendo"
+      ]
+    },
+    {
+      "id": "Overwolf.CurseForge",
+      "name": "CurseForge",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "mods",
+        "minecraft",
+        "launcher"
+      ]
+    },
+    {
+      "id": "Nvidia.GeForceNow",
+      "name": "GeForce NOW",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "cloud-gaming",
+        "nvidia",
+        "streaming"
+      ]
+    },
+    {
+      "id": "Modrinth.ModrinthApp",
+      "name": "Modrinth App",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "mods",
+        "minecraft",
+        "launcher"
+      ]
     },
     {
       "id": "abbodi1406.vcredist",

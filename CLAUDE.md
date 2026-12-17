@@ -1,0 +1,45 @@
+# Winsoft
+
+Windows Software Batch Installer: a WPF GUI to pick apps and install them with winget, pip, Chocolatey or Scoop. People run it with `irm https://raw.githubusercontent.com/AbsoluteWinter/winsoft/refs/heads/main/build/winsoft.ps1 | iex`, so it must ship as one file.
+
+## Layout
+
+- `src/header.ps1` - comment-based help and the outer `param()`.
+- `src/modules/NN-Name.ps1` - the code, joined in file-name order. The order matters: modules contain script-level code, not only functions.
+- `src/catalog.json` - app list and presets.
+- `src/ui/MainWindow.xaml` - the window.
+- `scripts/build.py` - joins everything into `build/winsoft.ps1` and writes the UniGetUI bundles.
+- `build/winsoft.ps1` - generated, tracked, and the URL people use. Never edit it by hand.
+- `build/unigetui/*.ubundle` - generated UniGetUI bundles: `winsoft-all` plus one per preset. A bundle whose preset was removed is deleted on the next build.
+
+## Build
+
+- `uv run scripts/build.py` - validates the catalog, builds, parses the result with Windows PowerShell, then writes the output.
+- `uv run scripts/build.py check` - exits with 1 when anything in `build/` is stale.
+- After any change under `src/`, rebuild and commit `src/` and `build/` together.
+- Bundle format: `export_version` 3, with packages `{Id, Name, Version, Source, ManagerName}`. These follow `SerializableBundle.cs` in Devolutions/UniGetUI. ManagerName is `Winget`, `Chocolatey`, `Pip` or `Scoop`. Source is `winget`/`msstore`, `community`, `pip`, or the Scoop bucket. A pinned version goes in `InstallationOptions.Version`.
+- Python is only on PATH through uv: use `uv run --no-project ...`.
+
+## How the build joins files
+
+- The build wraps all modules in `$BatchInstallerMain = { ... }` and appends the call that runs it. Don't put those lines in a module.
+- `#{EmbeddedCatalogJson}` (in `50-Catalog.ps1`) becomes `$EmbeddedCatalogJson = @'<catalog.json>'@`.
+- `#{MainWindowXaml}` (in `72-Window.ps1`) becomes `[xml]$XAML = @"<MainWindow.xaml>"@`. This is an expandable here-string: `$ScriptName` and `$ScriptVersion` in the XAML are filled in at run time, and a literal `$` needs a backtick.
+- The STA relaunch saves `$BatchInstallerMain.ToString()` to a temp file and runs that file, so all code has to live inside the wrapper.
+- `30-ScriptGen.ps1` copies some functions into the generated install script as text (for example `${function:Ensure-WingetInstalled}`). Those functions must not depend on anything else in the GUI script.
+
+## Rules
+
+- Target Windows PowerShell 5.1: no PowerShell 7-only syntax such as `??`, `?.`, ternaries or `ForEach-Object -Parallel`.
+- Source files must be plain ASCII with no BOM, because `irm` on 5.1 may decode the download as Latin-1. The build refuses non-ASCII; in JSON, write `\uXXXX` escapes.
+- The GUI runs unelevated. Only the generated install script elevates, and only when the user asks.
+- Package IDs reach the generated script only after `Test-PackageIdSafe` and `ConvertTo-PsSingleQuoted`. Keep that rule for any new field.
+- Catalog rules live in both `Read-AppCatalog` (`10-Common.ps1`) and `validate_catalog` (`scripts/build.py`). Change both together.
+- Version bump: update `$ScriptVersion` and `$ScriptReleaseDate` in `10-Common.ps1` and the version in the `src/header.ps1` synopsis. If `AppItem` in `71-ViewModel.ps1` changes, also rename its `BatchInstallerVNN` namespace, because a PowerShell session cannot reload a changed type.
+- Docs and code use plain ASCII punctuation.
+
+## Checking a change
+
+- `uv run scripts/build.py` (catalog validation and parse check).
+- `powershell -NoProfile -ExecutionPolicy Bypass -File build\winsoft.ps1` opens the GUI.
+- Add `-ValidateCatalog` to ask winget about every ID. This is slow: one network call per app.

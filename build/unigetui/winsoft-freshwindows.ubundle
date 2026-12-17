@@ -1,0 +1,63 @@
+{
+  "export_version": 3,
+  "packages": [
+    {
+      "Id": "Google.Chrome",
+      "Name": "Google Chrome",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "7zip.7zip",
+      "Name": "7-Zip",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Bitwarden.Bitwarden",
+      "Name": "Bitwarden",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.PowerToys",
+      "Name": "PowerToys",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "UniKey.UniKey",
+      "Name": "UniKey",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "VideoLAN.VLC",
+      "Name": "VLC media player",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "SumatraPDF.SumatraPDF",
+      "Name": "SumatraPDF",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "abbodi1406.vcredist",
+      "Name": "Visual C++ Redistributable AIO",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    }
+  ],
+  "incompatible_packages_info": "Incompatible packages cannot be installed from UniGetUI, either because they came from a local source (for example Local PC) or because the package manager was unavailable. Nevertheless, they have been listed here for logging purposes.",
+  "incompatible_packages": []
+}

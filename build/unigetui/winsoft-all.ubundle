@@ -1,0 +1,1904 @@
+{
+  "export_version": 3,
+  "packages": [
+    {
+      "Id": "Anthropic.Claude",
+      "Name": "Claude",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Anthropic.ClaudeCode",
+      "Name": "Claude Code",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "XP8JNQFBQH6PVF",
+      "Name": "Perplexity",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9NT1R1C2HH7J",
+      "Name": "ChatGPT",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "OpenAI.Codex",
+      "Name": "Codex CLI",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Anomaly.OpenCode",
+      "Name": "OpenCode",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Brave.Brave",
+      "Name": "Brave",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Google.Chrome",
+      "Name": "Google Chrome",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Google.Chrome.EXE",
+      "Name": "Google Chrome (EXE)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Mozilla.Firefox",
+      "Name": "Mozilla Firefox (en-US)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Mozilla.Firefox.ESR",
+      "Name": "Mozilla Firefox ESR (en-US)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "MullvadVPN.MullvadBrowser",
+      "Name": "Mullvad Browser",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "AdGuard.AdGuard",
+      "Name": "AdGuard",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Hibbiki.Chromium",
+      "Name": "Chromium",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "LibreWolf.LibreWolf",
+      "Name": "LibreWolf",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "TorProject.TorBrowser",
+      "Name": "Tor Browser",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "eloston.ungoogled-chromium",
+      "Name": "Ungoogled Chromium",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Waterfox.Waterfox",
+      "Name": "Waterfox",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Zen-Team.Zen-Browser",
+      "Name": "Zen Browser",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "CocCoc.CocCoc",
+      "Name": "Coc Coc",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Discord.Discord",
+      "Name": "Discord",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Telegram.TelegramDesktop",
+      "Name": "Telegram Desktop",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "VNGCorp.Zalo",
+      "Name": "Zalo",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Teams",
+      "Name": "Microsoft Teams",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Mozilla.Thunderbird",
+      "Name": "Mozilla Thunderbird (en-US)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Mozilla.Thunderbird.ESR",
+      "Name": "Mozilla Thunderbird ESR (en-US)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Proton.ProtonMail",
+      "Name": "Proton Mail",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Proton.ProtonMailBridge",
+      "Name": "Proton Mail Bridge",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Tutanota.Tutanota",
+      "Name": "Tutanota Desktop",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Ferdium.Ferdium",
+      "Name": "Ferdium",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Zoom.Zoom",
+      "Name": "Zoom Workplace",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Teams.Classic",
+      "Name": "Microsoft Teams classic",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Rakuten.Viber",
+      "Name": "Viber",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9NKSQGP7F2NH",
+      "Name": "WhatsApp",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudioCode",
+      "Name": "Microsoft Visual Studio Code",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "VSCodium.VSCodium",
+      "Name": "VSCodium",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Google.Antigravity",
+      "Name": "Antigravity",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.Community",
+      "Name": "Visual Studio Community 2026",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.Professional",
+      "Name": "Visual Studio Professional 2026",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.Enterprise",
+      "Name": "Visual Studio Enterprise 2026",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.2022.Community",
+      "Name": "Visual Studio Community 2022",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.2022.Professional",
+      "Name": "Visual Studio Professional 2022",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.2022.Enterprise",
+      "Name": "Visual Studio Enterprise 2022",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.2019.Professional",
+      "Name": "Visual Studio Professional 2019",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.2019.Enterprise",
+      "Name": "Visual Studio Enterprise 2019",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VisualStudio.2017.Enterprise",
+      "Name": "Visual Studio Enterprise 2017",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Git.Git",
+      "Name": "Git",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "GitHub.GitHubDesktop",
+      "Name": "GitHub Desktop",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Docker.DockerDesktop",
+      "Name": "Docker Desktop",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.WSL",
+      "Name": "Windows Subsystem for Linux",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.WindowsTerminal",
+      "Name": "Windows Terminal",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "OpenJS.NodeJS",
+      "Name": "Node.js",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "OpenJS.NodeJS.LTS",
+      "Name": "Node.js (LTS)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9NQ7512CXL7T",
+      "Name": "Python Install Manager",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "astral-sh.uv",
+      "Name": "uv",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "absfuyu",
+      "Name": "Absfuyu",
+      "Version": "",
+      "Source": "pip",
+      "ManagerName": "Pip"
+    },
+    {
+      "Id": "Postman.Postman",
+      "Name": "Postman",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Telerik.Fiddler.Classic",
+      "Name": "Progress Telerik Fiddler Classic",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "DevToys-app.DevToys",
+      "Name": "DevToys",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "DBeaver.DBeaver.Community",
+      "Name": "DBeaver",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "DBBrowserForSQLite.DBBrowserForSQLite",
+      "Name": "DB Browser for SQLite",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "PostgreSQL.pgAdmin",
+      "Name": "pgAdmin 4",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Puppet.puppet-agent",
+      "Name": "Puppet Agent",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Emurasoft.EmEditor",
+      "Name": "EmEditor",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Notepad++.Notepad++",
+      "Name": "Notepad++",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Rustlang.Rustup",
+      "Name": "Rustup (Rust toolchain installer)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "cyberchef",
+      "Name": "CyberChef",
+      "Version": "",
+      "Source": "community",
+      "ManagerName": "Chocolatey"
+    },
+    {
+      "Id": "Kitware.CMake",
+      "Name": "CMake",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Neovim.Neovim",
+      "Name": "Neovim",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "JanDeDobbeleer.OhMyPosh",
+      "Name": "Oh My Posh",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Starship.Starship",
+      "Name": "Starship",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Rustlang.Rust.MSVC",
+      "Name": "Rust (MSVC)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.NuGet",
+      "Name": "NuGet CLI",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.PowerShell",
+      "Name": "PowerShell 7",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Bitwarden.Bitwarden",
+      "Name": "Bitwarden",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "KeePassXCTeam.KeePassXC",
+      "Name": "KeePassXC",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Proton.ProtonPass",
+      "Name": "Proton Pass",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ente-io.auth-desktop",
+      "Name": "Ente Auth",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Cryptomator.Cryptomator",
+      "Name": "Cryptomator",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "IDRIX.VeraCrypt",
+      "Name": "VeraCrypt",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Safing.Portmaster",
+      "Name": "Portmaster",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Sandboxie.Plus",
+      "Name": "Sandboxie-Plus",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Sandboxie.Classic",
+      "Name": "Sandboxie Classic",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Tailscale.Tailscale",
+      "Name": "Tailscale",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Netbird.Netbird",
+      "Name": "Netbird",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "WireGuard.WireGuard",
+      "Name": "WireGuard",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Proton.ProtonVPN",
+      "Name": "Proton VPN",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Initex.YogaDNS",
+      "Name": "YogaDNS",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Famatech.AdvancedIPScanner",
+      "Name": "Advanced IP Scanner",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "RustDesk.RustDesk",
+      "Name": "RustDesk",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Parsec.Parsec",
+      "Name": "Parsec",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "DucFabulous.UltraViewer",
+      "Name": "UltraViewer",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "LocalSend.LocalSend",
+      "Name": "LocalSend",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Tonec.InternetDownloadManager",
+      "Name": "Internet Download Manager",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "AhmedNefzaoui.MisterDownloadManager",
+      "Name": "Mister Download Manager",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "qBittorrent.qBittorrent",
+      "Name": "qBittorrent",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Sysinternals.TCPView",
+      "Name": "TCPView",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Sysinternals.RDCMan",
+      "Name": "Remote Desktop Connection Manager",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Insecure.Nmap",
+      "Name": "Nmap",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "OpenVPNTechnologies.OpenVPNConnect",
+      "Name": "OpenVPN Connect",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "VideoLAN.VLC",
+      "Name": "VLC media player",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "CodecGuide.K-LiteCodecPack.Standard",
+      "Name": "K-Lite Codec Pack Standard",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9P4CLT2RJ1RS",
+      "Name": "MusicBee",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "PeterPawlowski.foobar2000",
+      "Name": "foobar2000",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Spotify.Spotify",
+      "Name": "Spotify",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Audacity.Audacity",
+      "Name": "Audacity",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "VB-Audio.Voicemeeter",
+      "Name": "Voicemeeter",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "VB-Audio.Voicemeeter.Banana",
+      "Name": "Voicemeeter Banana",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "VB-Audio.Voicemeeter.Potato",
+      "Name": "Voicemeeter Potato",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "File-New-Project.EarTrumpet",
+      "Name": "EarTrumpet",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Musescore.Musescore",
+      "Name": "MuseScore",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "OBSProject.OBSStudio",
+      "Name": "OBS Studio",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "KDE.Kdenlive",
+      "Name": "Kdenlive",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Natron.Natron",
+      "Name": "Natron",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Gyan.FFmpeg",
+      "Name": "FFmpeg",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "HandBrake.HandBrake",
+      "Name": "HandBrake",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "MoritzBunkus.MKVToolNix",
+      "Name": "MKVToolNix",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Aegisub.Aegisub",
+      "Name": "Aegisub",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Nikse.SubtitleEdit",
+      "Name": "Subtitle Edit",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "BlenderFoundation.Blender",
+      "Name": "blender",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Canva.Affinity",
+      "Name": "Affinity",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "GIMP.GIMP.3",
+      "Name": "GIMP",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Inkscape.Inkscape",
+      "Name": "Inkscape",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "RawTherapee.RawTherapee",
+      "Name": "RawTherapee",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "KDE.digiKam",
+      "Name": "digiKam",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ente-io.photos-desktop",
+      "Name": "ente",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "DuongDieuPhap.ImageGlass",
+      "Name": "ImageGlass",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ThioJoe.SvgThumbnailExtension",
+      "Name": "Thio's SVG Thumbnail Extension",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9MVZQVXJBQ9V",
+      "Name": "AV1 Video Extension",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9N4D0MSMP0PT",
+      "Name": "VP9 Video Extensions",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9N5TDP8VCMHS",
+      "Name": "Web Media Extensions",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9N95Q1ZZPMH4",
+      "Name": "MPEG-2 Video Extension",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9PB0TRCNRHFX",
+      "Name": "AVC Encoder Video Extension",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9MZPRTH5C0TB",
+      "Name": "JPEG XL Image Extension",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9PG2DK419DRG",
+      "Name": "WebP Image Extension",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9PMMSR1CGPWG",
+      "Name": "HEIF Image Extension",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "CodecGuide.K-LiteCodecPack.Mega",
+      "Name": "K-Lite Mega Codec Pack",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "JannisX11.Blockbench",
+      "Name": "Blockbench",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Apple.QuickTime",
+      "Name": "QuickTime",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "vb-cable",
+      "Name": "VB-CABLE Virtual Audio Device",
+      "Version": "",
+      "Source": "community",
+      "ManagerName": "Chocolatey"
+    },
+    {
+      "Id": "AIMP.AIMP",
+      "Name": "AIMP",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "AdrienAllard.FileConverter",
+      "Name": "File Converter",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "IrfanSkiljan.IrfanView",
+      "Name": "IrfanView",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "KDE.Krita",
+      "Name": "Krita",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "shinchiro.mpv",
+      "Name": "mpv",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "dotPDN.PaintDotNet",
+      "Name": "Paint.NET",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ShareX.ShareX",
+      "Name": "ShareX",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Office",
+      "Name": "Microsoft 365 Apps for enterprise",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ONLYOFFICE.DesktopEditors",
+      "Name": "ONLYOFFICE Desktop Editors",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "TheDocumentFoundation.LibreOffice",
+      "Name": "LibreOffice",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.PowerBI",
+      "Name": "Microsoft PowerBI Desktop",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Obsidian.Obsidian",
+      "Name": "Obsidian",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "JohnMacFarlane.Pandoc",
+      "Name": "Pandoc",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Typst.Typst",
+      "Name": "Typst",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "TrackerSoftware.PDF-XChangeEditor",
+      "Name": "PDF-XChange Editor",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "PDFArranger.PDFArranger",
+      "Name": "PDF Arranger",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "KDE.Okular",
+      "Name": "Okular",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "SumatraPDF.SumatraPDF",
+      "Name": "SumatraPDF",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "calibre.calibre",
+      "Name": "calibre",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Amazon.Kindle",
+      "Name": "Amazon Kindle",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ciromattia.KCC",
+      "Name": "Kindle Comic Converter",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Gramps.Gramps",
+      "Name": "GrampsAIO",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "tesseract-ocr.tesseract",
+      "Name": "Tesseract OCR",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "officeribbonxeditor",
+      "Name": "Office RibbonX Editor",
+      "Version": "",
+      "Source": "community",
+      "ManagerName": "Chocolatey"
+    },
+    {
+      "Id": "Adobe.Acrobat.Reader.64-bit",
+      "Name": "Adobe Acrobat Reader",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Foxit.FoxitReader",
+      "Name": "Foxit PDF Reader",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Joplin.Joplin",
+      "Name": "Joplin",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "DigitalScholar.Zotero",
+      "Name": "Zotero",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Logseq.Logseq",
+      "Name": "Logseq",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.PowerToys",
+      "Name": "PowerToys",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "AutoHotkey.AutoHotkey",
+      "Name": "AutoHotkey",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Espanso.Espanso",
+      "Name": "Espanso",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ElementLabs.Bionic",
+      "Name": "Bionic",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Ditto.Ditto",
+      "Name": "Ditto",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "PasteBar.PasteBar",
+      "Name": "PasteBar",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "voidtools.Everything",
+      "Name": "Everything",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "stnkl.EverythingToolbar",
+      "Name": "EverythingToolbar",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Bopsoft.Listary",
+      "Name": "Listary",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "FilesCommunity.Files",
+      "Name": "Files - Stable",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "yorukot.superfile",
+      "Name": "superfile",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "UniKey.UniKey",
+      "Name": "UniKey",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "7zip.7zip",
+      "Name": "7-Zip",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "RARLab.WinRAR",
+      "Name": "WinRAR",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "AOMEI.Backupper.Standard",
+      "Name": "AOMEI Backupper",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Rclone.Rclone",
+      "Name": "Rclone",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "WinFsp.WinFsp",
+      "Name": "WinFsp 2025",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.OneDrive",
+      "Name": "Microsoft OneDrive",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Proton.ProtonDrive",
+      "Name": "Proton Drive",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "JAMSoftware.TreeSize.Free",
+      "Name": "TreeSize Free",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "qarmin.krokiet.vulkan",
+      "Name": "Krokiet",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "MiniTool.PartitionWizard.Free",
+      "Name": "MiniTool Partition Wizard Free",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Ventoy.Ventoy",
+      "Name": "Ventoy",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "PowerSoftware.AnyBurn",
+      "Name": "AnyBurn",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Google.GoogleDrive",
+      "Name": "Google Drive",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "M2Team.NanaZip",
+      "Name": "NanaZip",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Giorgiotani.Peazip",
+      "Name": "PeaZip",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Sysinternals.ProcessExplorer",
+      "Name": "Process Explorer",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "HiBitSoftware.HiBitUninstaller",
+      "Name": "HiBit Uninstaller",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "GeekUninstaller.GeekUninstaller",
+      "Name": "Geek Uninstaller",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "HiBitSoftware.StartUpManager",
+      "Name": "HiBit Startup Manager",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Henry++.MemReduct",
+      "Name": "Mem Reduct",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "zhongyang219.TrafficMonitor.Lite",
+      "Name": "TrafficMonitor (Lite)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "REALiX.HWiNFO",
+      "Name": "HWiNFO",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "FinalWire.AIDA64.Extreme",
+      "Name": "AIDA64 Extreme",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "CPUID.CPU-Z",
+      "Name": "CPUID CPU-Z",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "TechPowerUp.GPU-Z",
+      "Name": "TechPowerUp GPU-Z",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "CrystalDewWorld.CrystalDiskInfo",
+      "Name": "CrystalDiskInfo",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "CrystalDewWorld.CrystalDiskMark",
+      "Name": "CrystalDiskMark",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "OCBase.OCCT.Personal",
+      "Name": "OCCT",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Rem0o.FanControl",
+      "Name": "FanControl",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Oracle.VirtualBox",
+      "Name": "Oracle VM VirtualBox",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.AppInstaller",
+      "Name": "App Installer",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Devolutions.UniGetUI",
+      "Name": "UniGetUI",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "CrystalIDEASoftware.UninstallTool",
+      "Name": "Uninstall Tool",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Sysinternals.Autoruns",
+      "Name": "Autoruns",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Sysinternals.ProcessMonitor",
+      "Name": "Process Monitor",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.Sysinternals.PsTools",
+      "Name": "PsTools",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "CodingWondersSoftware.DISMTools.Stable",
+      "Name": "DISMTools",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Nlitesoft.NTLite",
+      "Name": "NTLite",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "9PGZKJC81Q7J",
+      "Name": "Cinebench",
+      "Version": "",
+      "Source": "msstore",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Guru3D.Afterburner",
+      "Name": "MSI Afterburner",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Valve.Steam",
+      "Name": "Steam",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "EpicGames.EpicGamesLauncher",
+      "Name": "Epic Games Launcher",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "GOG.Galaxy",
+      "Name": "GOG GALAXY",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Blizzard.BattleNet",
+      "Name": "Battle.net Setup",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ElectronicArts.EADesktop",
+      "Name": "EA app",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Ubisoft.Connect",
+      "Name": "Ubisoft Connect",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Mojang.MinecraftLauncher",
+      "Name": "Minecraft Launcher",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Google.PlayGames",
+      "Name": "Google Play Games",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Libretro.RetroArch",
+      "Name": "RetroArch",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "PPSSPPTeam.PPSSPP",
+      "Name": "PPSSPP",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "ItchIo.Itch",
+      "Name": "itch",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "RockstarGames.Launcher",
+      "Name": "Rockstar Games Launcher",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Bethesda.Launcher",
+      "Name": "Bethesda.net Launcher",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Cemu.Cemu",
+      "Name": "Cemu",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Overwolf.CurseForge",
+      "Name": "CurseForge",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Nvidia.GeForceNow",
+      "Name": "GeForce NOW",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Modrinth.ModrinthApp",
+      "Name": "Modrinth App",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "abbodi1406.vcredist",
+      "Name": "Visual C++ Redistributable AIO",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2015+.x64",
+      "Name": "Microsoft Visual C++ v14 Redistributable (x64)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2015+.x86",
+      "Name": "Microsoft Visual C++ v14 Redistributable (x86)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2013.x64",
+      "Name": "Microsoft Visual C++ 2013 Redistributable (x64)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2013.x86",
+      "Name": "Microsoft Visual C++ 2013 Redistributable (x86)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2012.x64",
+      "Name": "Microsoft Visual C++ 2012 Redistributable (x64)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2012.x86",
+      "Name": "Microsoft Visual C++ 2012 Redistributable (x86)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2010.x64",
+      "Name": "Microsoft Visual C++ 2010 x64 Redistributable",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2010.x86",
+      "Name": "Microsoft Visual C++ 2010 x86 Redistributable",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2008.x64",
+      "Name": "Microsoft Visual C++ 2008 Redistributable - x64",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2008.x86",
+      "Name": "Microsoft Visual C++ 2008 Redistributable - x86",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2005.x64",
+      "Name": "Microsoft Visual C++ 2005 Redistributable (x64)",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2005.x86",
+      "Name": "Microsoft Visual C++ 2005 Redistributable",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VCLibs.Desktop.14",
+      "Name": "Microsoft Visual C++ 2015 UWP Desktop Runtime Package",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.VSTOR",
+      "Name": "Microsoft Visual Studio 2010 Tools for Office Runtime",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.DesktopRuntime.10",
+      "Name": "Microsoft .NET Windows Desktop Runtime 10.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.DesktopRuntime.9",
+      "Name": "Microsoft .NET Windows Desktop Runtime 9.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.DesktopRuntime.8",
+      "Name": "Microsoft .NET Windows Desktop Runtime 8.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.Runtime.10",
+      "Name": "Microsoft .NET Runtime 10.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.Runtime.9",
+      "Name": "Microsoft .NET Runtime 9.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.Runtime.8",
+      "Name": "Microsoft .NET Runtime 8.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Oracle.JavaRuntimeEnvironment",
+      "Name": "Java 8",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.XNARedist",
+      "Name": "Microsoft XNA Framework Redistributable Refresh",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.Runtime.11",
+      "Name": "Microsoft .NET Runtime 11.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.DesktopRuntime.7",
+      "Name": "Microsoft .NET Windows Desktop Runtime 7.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.Runtime.7",
+      "Name": "Microsoft .NET Runtime 7.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.DesktopRuntime.6",
+      "Name": "Microsoft .NET Windows Desktop Runtime 6.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.Runtime.6",
+      "Name": "Microsoft .NET Runtime 6.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.DesktopRuntime.5",
+      "Name": "Microsoft .NET Windows Desktop Runtime 5.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.Runtime.5",
+      "Name": "Microsoft .NET Runtime 5.0",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.DesktopRuntime.3_1",
+      "Name": "Microsoft .NET Windows Desktop Runtime 3.1",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.Runtime.3_1",
+      "Name": "Microsoft .NET Runtime 3.1",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
+      "Id": "Microsoft.DotNet.SDK.3_1",
+      "Name": "Microsoft .NET SDK 3.1",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    }
+  ],
+  "incompatible_packages_info": "Incompatible packages cannot be installed from UniGetUI, either because they came from a local source (for example Local PC) or because the package manager was unavailable. Nevertheless, they have been listed here for logging purposes.",
+  "incompatible_packages": []
+}

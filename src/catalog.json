@@ -1,0 +1,3389 @@
+{
+  "schema_version": 1,
+  "description": "App catalog for Windows Software Batch Installer. Edit this file to add, remove or regroup apps; the script reads it at start.",
+  "apps": [
+    {
+      "id": "Anthropic.Claude",
+      "name": "Claude",
+      "manager": "winget",
+      "source": "winget",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "assistant",
+        "anthropic"
+      ]
+    },
+    {
+      "id": "Anthropic.ClaudeCode",
+      "name": "Claude Code",
+      "manager": "winget",
+      "source": "winget",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "cli",
+        "coding",
+        "anthropic"
+      ]
+    },
+    {
+      "id": "XP8JNQFBQH6PVF",
+      "name": "Perplexity",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "search",
+        "assistant"
+      ]
+    },
+    {
+      "id": "9NT1R1C2HH7J",
+      "name": "ChatGPT",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "assistant",
+        "openai"
+      ]
+    },
+    {
+      "id": "OpenAI.Codex",
+      "name": "Codex CLI",
+      "manager": "winget",
+      "source": "winget",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "cli",
+        "coding",
+        "openai"
+      ]
+    },
+    {
+      "id": "Anomaly.OpenCode",
+      "name": "OpenCode",
+      "manager": "winget",
+      "source": "winget",
+      "group": "AI & Assistants",
+      "tags": [
+        "ai",
+        "cli",
+        "coding"
+      ]
+    },
+    {
+      "id": "Brave.Brave",
+      "name": "Brave",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "chromium"
+      ]
+    },
+    {
+      "id": "Google.Chrome",
+      "name": "Google Chrome",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "google",
+        "chromium"
+      ]
+    },
+    {
+      "id": "Google.Chrome.EXE",
+      "name": "Google Chrome (EXE)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "google",
+        "standalone"
+      ]
+    },
+    {
+      "id": "Mozilla.Firefox",
+      "name": "Mozilla Firefox (en-US)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "mozilla",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Mozilla.Firefox.ESR",
+      "name": "Mozilla Firefox ESR (en-US)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "mozilla",
+        "enterprise"
+      ]
+    },
+    {
+      "id": "MullvadVPN.MullvadBrowser",
+      "name": "Mullvad Browser",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "tor-like"
+      ]
+    },
+    {
+      "id": "AdGuard.AdGuard",
+      "name": "AdGuard",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "adblock",
+        "privacy",
+        "dns"
+      ]
+    },
+    {
+      "id": "Hibbiki.Chromium",
+      "name": "Chromium",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "chromium",
+        "open-source"
+      ]
+    },
+    {
+      "id": "LibreWolf.LibreWolf",
+      "name": "LibreWolf",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "firefox"
+      ]
+    },
+    {
+      "id": "TorProject.TorBrowser",
+      "name": "Tor Browser",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "tor"
+      ]
+    },
+    {
+      "id": "eloston.ungoogled-chromium",
+      "name": "Ungoogled Chromium",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "chromium"
+      ]
+    },
+    {
+      "id": "Waterfox.Waterfox",
+      "name": "Waterfox",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "firefox"
+      ]
+    },
+    {
+      "id": "Zen-Team.Zen-Browser",
+      "name": "Zen Browser",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "privacy",
+        "firefox"
+      ]
+    },
+    {
+      "id": "CocCoc.CocCoc",
+      "name": "Coc Coc",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Browsers & Web",
+      "tags": [
+        "browser",
+        "chromium",
+        "vietnamese"
+      ],
+      "note": "winget installs an older build; the browser updates itself after install"
+    },
+    {
+      "id": "Discord.Discord",
+      "name": "Discord",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "chat",
+        "voice",
+        "gaming"
+      ]
+    },
+    {
+      "id": "Telegram.TelegramDesktop",
+      "name": "Telegram Desktop",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "chat",
+        "messaging",
+        "cloud"
+      ]
+    },
+    {
+      "id": "VNGCorp.Zalo",
+      "name": "Zalo",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "chat",
+        "messaging",
+        "vietnam"
+      ]
+    },
+    {
+      "id": "Microsoft.Teams",
+      "name": "Microsoft Teams",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "work",
+        "meeting",
+        "microsoft"
+      ],
+      "note": "Current Teams app; replaces Teams classic"
+    },
+    {
+      "id": "Mozilla.Thunderbird",
+      "name": "Mozilla Thunderbird (en-US)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "email",
+        "client",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Mozilla.Thunderbird.ESR",
+      "name": "Mozilla Thunderbird ESR (en-US)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "email",
+        "client",
+        "enterprise"
+      ]
+    },
+    {
+      "id": "Proton.ProtonMail",
+      "name": "Proton Mail",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "email",
+        "privacy",
+        "encrypted"
+      ]
+    },
+    {
+      "id": "Proton.ProtonMailBridge",
+      "name": "Proton Mail Bridge",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "email",
+        "imap",
+        "privacy"
+      ]
+    },
+    {
+      "id": "Tutanota.Tutanota",
+      "name": "Tutanota Desktop",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "email",
+        "privacy",
+        "encrypted"
+      ]
+    },
+    {
+      "id": "Ferdium.Ferdium",
+      "name": "Ferdium",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "messaging",
+        "workspace",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Zoom.Zoom",
+      "name": "Zoom Workplace",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "work",
+        "meeting",
+        "video"
+      ]
+    },
+    {
+      "id": "Microsoft.Teams.Classic",
+      "name": "Microsoft Teams classic",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "work",
+        "meeting",
+        "microsoft",
+        "legacy"
+      ],
+      "note": "Retired by Microsoft in 2025; use Microsoft Teams instead"
+    },
+    {
+      "id": "Rakuten.Viber",
+      "name": "Viber",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Communication & Social",
+      "tags": [
+        "chat",
+        "voice",
+        "messaging"
+      ]
+    },
+    {
+      "id": "9NKSQGP7F2NH",
+      "name": "WhatsApp",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Communication & Social",
+      "tags": [
+        "chat",
+        "messaging",
+        "meta"
+      ]
+    },
+    {
+      "id": "Microsoft.VisualStudioCode",
+      "name": "Microsoft Visual Studio Code",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "editor",
+        "ide",
+        "microsoft"
+      ]
+    },
+    {
+      "id": "VSCodium.VSCodium",
+      "name": "VSCodium",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "editor",
+        "ide",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Google.Antigravity",
+      "name": "Antigravity",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "ai",
+        "google"
+      ]
+    },
+    {
+      "id": "Microsoft.VisualStudio.Community",
+      "name": "Visual Studio Community 2026",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "dotnet",
+        "cpp"
+      ]
+    },
+    {
+      "id": "Microsoft.VisualStudio.Professional",
+      "name": "Visual Studio Professional 2026",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "dotnet",
+        "enterprise",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "Microsoft.VisualStudio.Enterprise",
+      "name": "Visual Studio Enterprise 2026",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "dotnet",
+        "enterprise",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "Microsoft.VisualStudio.2022.Community",
+      "name": "Visual Studio Community 2022",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "dotnet",
+        "cpp"
+      ]
+    },
+    {
+      "id": "Microsoft.VisualStudio.2022.Professional",
+      "name": "Visual Studio Professional 2022",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "dotnet",
+        "enterprise",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "Microsoft.VisualStudio.2022.Enterprise",
+      "name": "Visual Studio Enterprise 2022",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "dotnet",
+        "enterprise",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "Microsoft.VisualStudio.2019.Professional",
+      "name": "Visual Studio Professional 2019",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "legacy",
+        "dotnet",
+        "paid"
+      ],
+      "paid": true,
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VisualStudio.2019.Enterprise",
+      "name": "Visual Studio Enterprise 2019",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "legacy",
+        "dotnet",
+        "paid"
+      ],
+      "paid": true,
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VisualStudio.2017.Enterprise",
+      "name": "Visual Studio Enterprise 2017",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "ide",
+        "legacy",
+        "dotnet",
+        "paid"
+      ],
+      "paid": true,
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Git.Git",
+      "name": "Git",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "vcs",
+        "cli",
+        "git"
+      ]
+    },
+    {
+      "id": "GitHub.GitHubDesktop",
+      "name": "GitHub Desktop",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "vcs",
+        "gui",
+        "git"
+      ]
+    },
+    {
+      "id": "Docker.DockerDesktop",
+      "name": "Docker Desktop",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "containers",
+        "devops",
+        "virtualization"
+      ]
+    },
+    {
+      "id": "Microsoft.WSL",
+      "name": "Windows Subsystem for Linux",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "linux",
+        "cli",
+        "virtualization"
+      ]
+    },
+    {
+      "id": "Microsoft.WindowsTerminal",
+      "name": "Windows Terminal",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "terminal",
+        "cli",
+        "shell"
+      ]
+    },
+    {
+      "id": "OpenJS.NodeJS",
+      "name": "Node.js",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "javascript",
+        "runtime",
+        "web"
+      ]
+    },
+    {
+      "id": "OpenJS.NodeJS.LTS",
+      "name": "Node.js (LTS)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "javascript",
+        "runtime",
+        "lts"
+      ]
+    },
+    {
+      "id": "9NQ7512CXL7T",
+      "name": "Python Install Manager",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Development & IDEs",
+      "tags": [
+        "python",
+        "runtime",
+        "manager"
+      ]
+    },
+    {
+      "id": "astral-sh.uv",
+      "name": "uv",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "python",
+        "package-manager",
+        "cli"
+      ]
+    },
+    {
+      "id": "absfuyu",
+      "name": "Absfuyu",
+      "manager": "pip",
+      "source": "pip",
+      "group": "Development & IDEs",
+      "tags": [
+        "python",
+        "pip",
+        "library"
+      ]
+    },
+    {
+      "id": "Postman.Postman",
+      "name": "Postman",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "api",
+        "testing",
+        "http"
+      ]
+    },
+    {
+      "id": "Telerik.Fiddler.Classic",
+      "name": "Progress Telerik Fiddler Classic",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "proxy",
+        "debugging",
+        "network"
+      ]
+    },
+    {
+      "id": "DevToys-app.DevToys",
+      "name": "DevToys",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "utilities",
+        "encoding",
+        "json"
+      ]
+    },
+    {
+      "id": "DBeaver.DBeaver.Community",
+      "name": "DBeaver",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "database",
+        "sql",
+        "gui"
+      ]
+    },
+    {
+      "id": "DBBrowserForSQLite.DBBrowserForSQLite",
+      "name": "DB Browser for SQLite",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "database",
+        "sqlite",
+        "gui"
+      ]
+    },
+    {
+      "id": "PostgreSQL.pgAdmin",
+      "name": "pgAdmin 4",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "database",
+        "postgres",
+        "sql"
+      ]
+    },
+    {
+      "id": "Puppet.puppet-agent",
+      "name": "Puppet Agent",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "devops",
+        "automation",
+        "config"
+      ]
+    },
+    {
+      "id": "Emurasoft.EmEditor",
+      "name": "EmEditor",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "text-editor",
+        "large-files",
+        "csv",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "Notepad++.Notepad++",
+      "name": "Notepad++",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "text-editor",
+        "lightweight",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Rustlang.Rustup",
+      "name": "Rustup (Rust toolchain installer)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "rust",
+        "toolchain",
+        "cli"
+      ]
+    },
+    {
+      "id": "cyberchef",
+      "name": "CyberChef",
+      "manager": "choco",
+      "source": "chocolatey",
+      "group": "Development & IDEs",
+      "tags": [
+        "dev",
+        "data",
+        "security",
+        "chocolatey"
+      ],
+      "note": "Encode, decode and analyse data in the browser (GCHQ). Installed with Chocolatey."
+    },
+    {
+      "id": "Kitware.CMake",
+      "name": "CMake",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "build",
+        "c++",
+        "cli"
+      ]
+    },
+    {
+      "id": "Neovim.Neovim",
+      "name": "Neovim",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "editor",
+        "vim",
+        "terminal"
+      ]
+    },
+    {
+      "id": "JanDeDobbeleer.OhMyPosh",
+      "name": "Oh My Posh",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "prompt",
+        "shell",
+        "terminal"
+      ]
+    },
+    {
+      "id": "Starship.Starship",
+      "name": "Starship",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "prompt",
+        "shell",
+        "terminal"
+      ]
+    },
+    {
+      "id": "Rustlang.Rust.MSVC",
+      "name": "Rust (MSVC)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "rust",
+        "compiler",
+        "language"
+      ],
+      "note": "Fixed toolchain; Rustup (already in the list) manages and updates toolchains instead"
+    },
+    {
+      "id": "Microsoft.NuGet",
+      "name": "NuGet CLI",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "dotnet",
+        "package-manager",
+        "cli"
+      ]
+    },
+    {
+      "id": "Microsoft.PowerShell",
+      "name": "PowerShell 7",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Development & IDEs",
+      "tags": [
+        "shell",
+        "scripting",
+        "microsoft"
+      ]
+    },
+    {
+      "id": "Bitwarden.Bitwarden",
+      "name": "Bitwarden",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "password-manager",
+        "cloud",
+        "open-source"
+      ]
+    },
+    {
+      "id": "KeePassXCTeam.KeePassXC",
+      "name": "KeePassXC",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "password-manager",
+        "offline",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Proton.ProtonPass",
+      "name": "Proton Pass",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "password-manager",
+        "privacy",
+        "proton"
+      ]
+    },
+    {
+      "id": "ente-io.auth-desktop",
+      "name": "Ente Auth",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "2fa",
+        "totp",
+        "security"
+      ]
+    },
+    {
+      "id": "Cryptomator.Cryptomator",
+      "name": "Cryptomator",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "encryption",
+        "cloud",
+        "vault"
+      ]
+    },
+    {
+      "id": "IDRIX.VeraCrypt",
+      "name": "VeraCrypt",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "encryption",
+        "disk",
+        "vault"
+      ]
+    },
+    {
+      "id": "Safing.Portmaster",
+      "name": "Portmaster",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "firewall",
+        "privacy",
+        "dns"
+      ]
+    },
+    {
+      "id": "Sandboxie.Plus",
+      "name": "Sandboxie-Plus",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "sandbox",
+        "isolation",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Sandboxie.Classic",
+      "name": "Sandboxie Classic",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Security & Privacy",
+      "tags": [
+        "sandbox",
+        "isolation",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Tailscale.Tailscale",
+      "name": "Tailscale",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "vpn",
+        "mesh",
+        "wireguard"
+      ]
+    },
+    {
+      "id": "Netbird.Netbird",
+      "name": "Netbird",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "vpn",
+        "mesh",
+        "open-source"
+      ]
+    },
+    {
+      "id": "WireGuard.WireGuard",
+      "name": "WireGuard",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "vpn",
+        "tunnel",
+        "networking"
+      ]
+    },
+    {
+      "id": "Proton.ProtonVPN",
+      "name": "Proton VPN",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "vpn",
+        "privacy",
+        "proton"
+      ]
+    },
+    {
+      "id": "Initex.YogaDNS",
+      "name": "YogaDNS",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "dns",
+        "doh",
+        "networking"
+      ]
+    },
+    {
+      "id": "Famatech.AdvancedIPScanner",
+      "name": "Advanced IP Scanner",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "lan",
+        "scanner",
+        "network"
+      ]
+    },
+    {
+      "id": "RustDesk.RustDesk",
+      "name": "RustDesk",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "remote-desktop",
+        "self-hosted",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Parsec.Parsec",
+      "name": "Parsec",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "remote-desktop",
+        "low-latency",
+        "gaming"
+      ]
+    },
+    {
+      "id": "DucFabulous.UltraViewer",
+      "name": "UltraViewer",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "remote-desktop",
+        "support",
+        "vietnam"
+      ]
+    },
+    {
+      "id": "LocalSend.LocalSend",
+      "name": "LocalSend",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "file-transfer",
+        "lan",
+        "cross-platform"
+      ]
+    },
+    {
+      "id": "Tonec.InternetDownloadManager",
+      "name": "Internet Download Manager",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "downloader",
+        "accelerator",
+        "http",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "AhmedNefzaoui.MisterDownloadManager",
+      "name": "Mister Download Manager",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "downloader",
+        "open-source",
+        "http"
+      ]
+    },
+    {
+      "id": "qBittorrent.qBittorrent",
+      "name": "qBittorrent",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "torrent",
+        "p2p",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.TCPView",
+      "name": "TCPView",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "network",
+        "sysinternals",
+        "connections"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.RDCMan",
+      "name": "Remote Desktop Connection Manager",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "rdp",
+        "remote",
+        "sysinternals"
+      ]
+    },
+    {
+      "id": "Insecure.Nmap",
+      "name": "Nmap",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "network",
+        "scanner",
+        "security"
+      ]
+    },
+    {
+      "id": "OpenVPNTechnologies.OpenVPNConnect",
+      "name": "OpenVPN Connect",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Networking & Remote Access",
+      "tags": [
+        "vpn",
+        "openvpn",
+        "client"
+      ]
+    },
+    {
+      "id": "VideoLAN.VLC",
+      "name": "VLC media player",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video",
+        "player",
+        "codecs"
+      ]
+    },
+    {
+      "id": "CodecGuide.K-LiteCodecPack.Standard",
+      "name": "K-Lite Codec Pack Standard",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codecs",
+        "video",
+        "mpc-hc"
+      ]
+    },
+    {
+      "id": "9P4CLT2RJ1RS",
+      "name": "MusicBee",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "music",
+        "player"
+      ]
+    },
+    {
+      "id": "PeterPawlowski.foobar2000",
+      "name": "foobar2000",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "music",
+        "lightweight"
+      ]
+    },
+    {
+      "id": "Spotify.Spotify",
+      "name": "Spotify",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "music",
+        "streaming",
+        "audio"
+      ]
+    },
+    {
+      "id": "Audacity.Audacity",
+      "name": "Audacity",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "editor",
+        "recording"
+      ]
+    },
+    {
+      "id": "VB-Audio.Voicemeeter",
+      "name": "Voicemeeter",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "mixer",
+        "virtual-audio"
+      ]
+    },
+    {
+      "id": "VB-Audio.Voicemeeter.Banana",
+      "name": "Voicemeeter Banana",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "mixer",
+        "virtual-audio"
+      ]
+    },
+    {
+      "id": "VB-Audio.Voicemeeter.Potato",
+      "name": "Voicemeeter Potato",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "mixer",
+        "virtual-audio"
+      ]
+    },
+    {
+      "id": "File-New-Project.EarTrumpet",
+      "name": "EarTrumpet",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "volume",
+        "tray"
+      ]
+    },
+    {
+      "id": "Musescore.Musescore",
+      "name": "MuseScore",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "music",
+        "notation",
+        "sheet-music"
+      ]
+    },
+    {
+      "id": "OBSProject.OBSStudio",
+      "name": "OBS Studio",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "streaming",
+        "screen-recording",
+        "video"
+      ]
+    },
+    {
+      "id": "KDE.Kdenlive",
+      "name": "Kdenlive",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video-editor",
+        "open-source",
+        "kde"
+      ]
+    },
+    {
+      "id": "Natron.Natron",
+      "name": "Natron",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "vfx",
+        "compositing",
+        "video"
+      ]
+    },
+    {
+      "id": "Gyan.FFmpeg",
+      "name": "FFmpeg",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video",
+        "cli",
+        "transcode"
+      ]
+    },
+    {
+      "id": "HandBrake.HandBrake",
+      "name": "HandBrake",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video",
+        "transcode",
+        "encoder"
+      ]
+    },
+    {
+      "id": "MoritzBunkus.MKVToolNix",
+      "name": "MKVToolNix",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video",
+        "mkv",
+        "muxing"
+      ]
+    },
+    {
+      "id": "Aegisub.Aegisub",
+      "name": "Aegisub",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "subtitles",
+        "ass",
+        "video"
+      ]
+    },
+    {
+      "id": "Nikse.SubtitleEdit",
+      "name": "Subtitle Edit",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "subtitles",
+        "srt",
+        "ocr"
+      ]
+    },
+    {
+      "id": "BlenderFoundation.Blender",
+      "name": "blender",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "3d",
+        "modeling",
+        "rendering"
+      ]
+    },
+    {
+      "id": "Canva.Affinity",
+      "name": "Affinity",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "design",
+        "photo",
+        "vector"
+      ]
+    },
+    {
+      "id": "GIMP.GIMP.3",
+      "name": "GIMP",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "image-editor",
+        "raster",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Inkscape.Inkscape",
+      "name": "Inkscape",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "vector",
+        "svg",
+        "design"
+      ]
+    },
+    {
+      "id": "RawTherapee.RawTherapee",
+      "name": "RawTherapee",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "photo",
+        "raw",
+        "photography"
+      ]
+    },
+    {
+      "id": "KDE.digiKam",
+      "name": "digiKam",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "photo-manager",
+        "dam",
+        "photography"
+      ]
+    },
+    {
+      "id": "ente-io.photos-desktop",
+      "name": "ente",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "photos",
+        "cloud",
+        "encrypted"
+      ]
+    },
+    {
+      "id": "DuongDieuPhap.ImageGlass",
+      "name": "ImageGlass",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "image-viewer",
+        "lightweight",
+        "open-source"
+      ]
+    },
+    {
+      "id": "ThioJoe.SvgThumbnailExtension",
+      "name": "Thio's SVG Thumbnail Extension",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "explorer",
+        "svg",
+        "shell-extension"
+      ]
+    },
+    {
+      "id": "9MVZQVXJBQ9V",
+      "name": "AV1 Video Extension",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codec",
+        "windows",
+        "av1"
+      ]
+    },
+    {
+      "id": "9N4D0MSMP0PT",
+      "name": "VP9 Video Extensions",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codec",
+        "windows",
+        "vp9"
+      ]
+    },
+    {
+      "id": "9N5TDP8VCMHS",
+      "name": "Web Media Extensions",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codec",
+        "windows",
+        "ogg"
+      ]
+    },
+    {
+      "id": "9N95Q1ZZPMH4",
+      "name": "MPEG-2 Video Extension",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codec",
+        "windows",
+        "mpeg2"
+      ]
+    },
+    {
+      "id": "9PB0TRCNRHFX",
+      "name": "AVC Encoder Video Extension",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codec",
+        "windows",
+        "h264"
+      ]
+    },
+    {
+      "id": "9MZPRTH5C0TB",
+      "name": "JPEG XL Image Extension",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codec",
+        "image",
+        "jxl"
+      ]
+    },
+    {
+      "id": "9PG2DK419DRG",
+      "name": "WebP Image Extension",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codec",
+        "image",
+        "webp"
+      ]
+    },
+    {
+      "id": "9PMMSR1CGPWG",
+      "name": "HEIF Image Extension",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codec",
+        "image",
+        "heif"
+      ]
+    },
+    {
+      "id": "CodecGuide.K-LiteCodecPack.Mega",
+      "name": "K-Lite Mega Codec Pack",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "codecs",
+        "video",
+        "player"
+      ]
+    },
+    {
+      "id": "JannisX11.Blockbench",
+      "name": "Blockbench",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "3d",
+        "modeling",
+        "minecraft"
+      ]
+    },
+    {
+      "id": "Apple.QuickTime",
+      "name": "QuickTime",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video",
+        "player",
+        "legacy"
+      ],
+      "note": "No security updates since 2016; install only if an old app needs it"
+    },
+    {
+      "id": "vb-cable",
+      "name": "VB-CABLE Virtual Audio Device",
+      "manager": "choco",
+      "source": "chocolatey",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "audio",
+        "driver",
+        "chocolatey"
+      ],
+      "note": "Virtual audio cable driver. Windows may need a restart before it works. Installed with Chocolatey."
+    },
+    {
+      "id": "AIMP.AIMP",
+      "name": "AIMP",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "music",
+        "player",
+        "audio"
+      ]
+    },
+    {
+      "id": "AdrienAllard.FileConverter",
+      "name": "File Converter",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "converter",
+        "context-menu",
+        "open-source"
+      ]
+    },
+    {
+      "id": "IrfanSkiljan.IrfanView",
+      "name": "IrfanView",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "image-viewer",
+        "photos",
+        "lightweight"
+      ]
+    },
+    {
+      "id": "KDE.Krita",
+      "name": "Krita",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "painting",
+        "drawing",
+        "open-source"
+      ]
+    },
+    {
+      "id": "shinchiro.mpv",
+      "name": "mpv",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "video",
+        "player",
+        "open-source"
+      ]
+    },
+    {
+      "id": "dotPDN.PaintDotNet",
+      "name": "Paint.NET",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "image-editor",
+        "raster"
+      ]
+    },
+    {
+      "id": "ShareX.ShareX",
+      "name": "ShareX",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Multimedia & Graphics",
+      "tags": [
+        "screenshot",
+        "screen-recorder",
+        "open-source"
+      ]
+    },
+    {
+      "id": "Microsoft.Office",
+      "name": "Microsoft 365 Apps for enterprise",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "office",
+        "word",
+        "excel",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "ONLYOFFICE.DesktopEditors",
+      "name": "ONLYOFFICE Desktop Editors",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "office",
+        "open-source",
+        "docx"
+      ]
+    },
+    {
+      "id": "TheDocumentFoundation.LibreOffice",
+      "name": "LibreOffice",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "office",
+        "open-source",
+        "suite"
+      ]
+    },
+    {
+      "id": "Microsoft.PowerBI",
+      "name": "Microsoft PowerBI Desktop",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "bi",
+        "analytics",
+        "dashboard"
+      ]
+    },
+    {
+      "id": "Obsidian.Obsidian",
+      "name": "Obsidian",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "notes",
+        "markdown",
+        "pkm"
+      ]
+    },
+    {
+      "id": "JohnMacFarlane.Pandoc",
+      "name": "Pandoc",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "converter",
+        "markdown",
+        "cli"
+      ]
+    },
+    {
+      "id": "Typst.Typst",
+      "name": "Typst",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "typesetting",
+        "latex-alt",
+        "pdf"
+      ]
+    },
+    {
+      "id": "TrackerSoftware.PDF-XChangeEditor",
+      "name": "PDF-XChange Editor",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "pdf",
+        "editor",
+        "ocr"
+      ]
+    },
+    {
+      "id": "PDFArranger.PDFArranger",
+      "name": "PDF Arranger",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "pdf",
+        "merge",
+        "split"
+      ]
+    },
+    {
+      "id": "KDE.Okular",
+      "name": "Okular",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "pdf",
+        "reader",
+        "kde"
+      ]
+    },
+    {
+      "id": "SumatraPDF.SumatraPDF",
+      "name": "SumatraPDF",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "pdf",
+        "reader",
+        "lightweight"
+      ]
+    },
+    {
+      "id": "calibre.calibre",
+      "name": "calibre",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "ebook",
+        "epub",
+        "library"
+      ]
+    },
+    {
+      "id": "Amazon.Kindle",
+      "name": "Amazon Kindle",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "ebook",
+        "reader",
+        "amazon"
+      ]
+    },
+    {
+      "id": "ciromattia.KCC",
+      "name": "Kindle Comic Converter",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "ebook",
+        "manga",
+        "comic"
+      ]
+    },
+    {
+      "id": "Gramps.Gramps",
+      "name": "GrampsAIO",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "genealogy",
+        "family-tree",
+        "research"
+      ]
+    },
+    {
+      "id": "tesseract-ocr.tesseract",
+      "name": "Tesseract OCR",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "ocr",
+        "cli",
+        "open-source"
+      ]
+    },
+    {
+      "id": "officeribbonxeditor",
+      "name": "Office RibbonX Editor",
+      "manager": "choco",
+      "source": "chocolatey",
+      "group": "Office & Documents",
+      "tags": [
+        "office",
+        "dev",
+        "chocolatey"
+      ],
+      "note": "Edit the custom ribbon (customUI XML) inside Office files. Installed with Chocolatey."
+    },
+    {
+      "id": "Adobe.Acrobat.Reader.64-bit",
+      "name": "Adobe Acrobat Reader",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "pdf",
+        "reader",
+        "adobe"
+      ]
+    },
+    {
+      "id": "Foxit.FoxitReader",
+      "name": "Foxit PDF Reader",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "pdf",
+        "reader"
+      ]
+    },
+    {
+      "id": "Joplin.Joplin",
+      "name": "Joplin",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "notes",
+        "markdown",
+        "sync"
+      ]
+    },
+    {
+      "id": "DigitalScholar.Zotero",
+      "name": "Zotero",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "research",
+        "citations",
+        "references"
+      ]
+    },
+    {
+      "id": "Logseq.Logseq",
+      "name": "Logseq",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Office & Documents",
+      "tags": [
+        "notes",
+        "outliner",
+        "pkm"
+      ]
+    },
+    {
+      "id": "Microsoft.PowerToys",
+      "name": "PowerToys",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "windows",
+        "utilities",
+        "microsoft"
+      ]
+    },
+    {
+      "id": "AutoHotkey.AutoHotkey",
+      "name": "AutoHotkey",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "automation",
+        "scripting",
+        "hotkeys"
+      ]
+    },
+    {
+      "id": "Espanso.Espanso",
+      "name": "Espanso",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "text-expander",
+        "typing",
+        "automation"
+      ]
+    },
+    {
+      "id": "ElementLabs.Bionic",
+      "name": "Bionic",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "reading",
+        "focus",
+        "accessibility"
+      ]
+    },
+    {
+      "id": "Ditto.Ditto",
+      "name": "Ditto",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "clipboard",
+        "history",
+        "productivity"
+      ]
+    },
+    {
+      "id": "PasteBar.PasteBar",
+      "name": "PasteBar",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "clipboard",
+        "snippets",
+        "productivity"
+      ]
+    },
+    {
+      "id": "voidtools.Everything",
+      "name": "Everything",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "search",
+        "files",
+        "instant"
+      ]
+    },
+    {
+      "id": "stnkl.EverythingToolbar",
+      "name": "EverythingToolbar",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "search",
+        "taskbar",
+        "everything"
+      ]
+    },
+    {
+      "id": "Bopsoft.Listary",
+      "name": "Listary",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "launcher",
+        "search",
+        "files"
+      ]
+    },
+    {
+      "id": "FilesCommunity.Files",
+      "name": "Files - Stable",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "file-manager",
+        "explorer",
+        "tabs"
+      ]
+    },
+    {
+      "id": "yorukot.superfile",
+      "name": "superfile",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "file-manager",
+        "tui",
+        "terminal"
+      ]
+    },
+    {
+      "id": "UniKey.UniKey",
+      "name": "UniKey",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Productivity & Desktop",
+      "tags": [
+        "ime",
+        "vietnamese",
+        "keyboard"
+      ]
+    },
+    {
+      "id": "7zip.7zip",
+      "name": "7-Zip",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "archive",
+        "zip",
+        "compression"
+      ]
+    },
+    {
+      "id": "RARLab.WinRAR",
+      "name": "WinRAR",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "archive",
+        "rar",
+        "compression",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "AOMEI.Backupper.Standard",
+      "name": "AOMEI Backupper",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "backup",
+        "cloning",
+        "recovery"
+      ]
+    },
+    {
+      "id": "Rclone.Rclone",
+      "name": "Rclone",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "cloud",
+        "sync",
+        "cli"
+      ]
+    },
+    {
+      "id": "WinFsp.WinFsp",
+      "name": "WinFsp 2025",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "filesystem",
+        "mount",
+        "driver"
+      ]
+    },
+    {
+      "id": "Microsoft.OneDrive",
+      "name": "Microsoft OneDrive",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "cloud",
+        "sync",
+        "microsoft"
+      ]
+    },
+    {
+      "id": "Proton.ProtonDrive",
+      "name": "Proton Drive",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "cloud",
+        "sync",
+        "encrypted"
+      ]
+    },
+    {
+      "id": "JAMSoftware.TreeSize.Free",
+      "name": "TreeSize Free",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "disk-space",
+        "analyzer",
+        "storage"
+      ]
+    },
+    {
+      "id": "qarmin.krokiet.vulkan",
+      "name": "Krokiet",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "duplicates",
+        "cleaner",
+        "rust"
+      ]
+    },
+    {
+      "id": "MiniTool.PartitionWizard.Free",
+      "name": "MiniTool Partition Wizard Free",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "partition",
+        "disk",
+        "formatting"
+      ]
+    },
+    {
+      "id": "Ventoy.Ventoy",
+      "name": "Ventoy",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "usb",
+        "bootable",
+        "iso"
+      ]
+    },
+    {
+      "id": "PowerSoftware.AnyBurn",
+      "name": "AnyBurn",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "iso",
+        "disc",
+        "burner"
+      ]
+    },
+    {
+      "id": "Google.GoogleDrive",
+      "name": "Google Drive",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "cloud",
+        "sync",
+        "google"
+      ]
+    },
+    {
+      "id": "M2Team.NanaZip",
+      "name": "NanaZip",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "archive",
+        "zip",
+        "compression"
+      ]
+    },
+    {
+      "id": "Giorgiotani.Peazip",
+      "name": "PeaZip",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Storage & Backup",
+      "tags": [
+        "archive",
+        "zip",
+        "compression"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.ProcessExplorer",
+      "name": "Process Explorer",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "task-manager",
+        "sysinternals",
+        "debugging"
+      ]
+    },
+    {
+      "id": "HiBitSoftware.HiBitUninstaller",
+      "name": "HiBit Uninstaller",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "uninstaller",
+        "cleaner",
+        "registry"
+      ]
+    },
+    {
+      "id": "GeekUninstaller.GeekUninstaller",
+      "name": "Geek Uninstaller",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "uninstaller",
+        "lightweight",
+        "cleaner"
+      ]
+    },
+    {
+      "id": "HiBitSoftware.StartUpManager",
+      "name": "HiBit Startup Manager",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "startup",
+        "boot",
+        "optimization"
+      ]
+    },
+    {
+      "id": "Henry++.MemReduct",
+      "name": "Mem Reduct",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "ram",
+        "memory",
+        "cleaner"
+      ]
+    },
+    {
+      "id": "zhongyang219.TrafficMonitor.Lite",
+      "name": "TrafficMonitor (Lite)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "monitor",
+        "network",
+        "taskbar"
+      ]
+    },
+    {
+      "id": "REALiX.HWiNFO",
+      "name": "HWiNFO",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "sensors",
+        "hardware",
+        "diagnostics"
+      ]
+    },
+    {
+      "id": "FinalWire.AIDA64.Extreme",
+      "name": "AIDA64 Extreme",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "benchmark",
+        "hardware",
+        "diagnostics",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "CPUID.CPU-Z",
+      "name": "CPUID CPU-Z",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "cpu",
+        "specs",
+        "hardware"
+      ]
+    },
+    {
+      "id": "TechPowerUp.GPU-Z",
+      "name": "TechPowerUp GPU-Z",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "gpu",
+        "specs",
+        "hardware"
+      ]
+    },
+    {
+      "id": "CrystalDewWorld.CrystalDiskInfo",
+      "name": "CrystalDiskInfo",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "ssd",
+        "smart",
+        "health"
+      ]
+    },
+    {
+      "id": "CrystalDewWorld.CrystalDiskMark",
+      "name": "CrystalDiskMark",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "ssd",
+        "benchmark",
+        "speed"
+      ]
+    },
+    {
+      "id": "OCBase.OCCT.Personal",
+      "name": "OCCT",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "stress-test",
+        "stability",
+        "hardware"
+      ]
+    },
+    {
+      "id": "Rem0o.FanControl",
+      "name": "FanControl",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "cooling",
+        "fans",
+        "temperature"
+      ]
+    },
+    {
+      "id": "Oracle.VirtualBox",
+      "name": "Oracle VM VirtualBox",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "vm",
+        "virtualization",
+        "hypervisor"
+      ]
+    },
+    {
+      "id": "Microsoft.AppInstaller",
+      "name": "App Installer",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "winget",
+        "msix",
+        "package-manager"
+      ]
+    },
+    {
+      "id": "Devolutions.UniGetUI",
+      "name": "UniGetUI",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "package-manager",
+        "winget",
+        "utility"
+      ]
+    },
+    {
+      "id": "CrystalIDEASoftware.UninstallTool",
+      "name": "Uninstall Tool",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "uninstaller",
+        "cleanup",
+        "utility",
+        "paid"
+      ],
+      "paid": true
+    },
+    {
+      "id": "Microsoft.Sysinternals.Autoruns",
+      "name": "Autoruns",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "startup",
+        "sysinternals",
+        "diagnostics"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.ProcessMonitor",
+      "name": "Process Monitor",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "monitoring",
+        "sysinternals",
+        "debugging"
+      ]
+    },
+    {
+      "id": "Microsoft.Sysinternals.PsTools",
+      "name": "PsTools",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "sysinternals",
+        "cli",
+        "admin"
+      ]
+    },
+    {
+      "id": "CodingWondersSoftware.DISMTools.Stable",
+      "name": "DISMTools",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "dism",
+        "windows-image",
+        "deployment"
+      ]
+    },
+    {
+      "id": "Nlitesoft.NTLite",
+      "name": "NTLite",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "windows-image",
+        "deployment",
+        "customize"
+      ],
+      "note": "Free for personal use; paid licenses unlock more features"
+    },
+    {
+      "id": "9PGZKJC81Q7J",
+      "name": "Cinebench",
+      "manager": "winget",
+      "source": "msstore",
+      "group": "System & Hardware",
+      "tags": [
+        "benchmark",
+        "cpu",
+        "maxon"
+      ],
+      "note": "Current Cinebench release (2024 or later) from the Microsoft Store"
+    },
+    {
+      "id": "Guru3D.Afterburner",
+      "name": "MSI Afterburner",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "gpu",
+        "overclocking",
+        "monitoring"
+      ]
+    },
+    {
+      "id": "Valve.Steam",
+      "name": "Steam",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "store",
+        "launcher"
+      ]
+    },
+    {
+      "id": "EpicGames.EpicGamesLauncher",
+      "name": "Epic Games Launcher",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "store",
+        "launcher"
+      ]
+    },
+    {
+      "id": "GOG.Galaxy",
+      "name": "GOG GALAXY",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "drm-free",
+        "launcher"
+      ]
+    },
+    {
+      "id": "Blizzard.BattleNet",
+      "name": "Battle.net Setup",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "blizzard",
+        "launcher"
+      ]
+    },
+    {
+      "id": "ElectronicArts.EADesktop",
+      "name": "EA app",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "ea",
+        "launcher"
+      ],
+      "note": "Replaces Origin"
+    },
+    {
+      "id": "Ubisoft.Connect",
+      "name": "Ubisoft Connect",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "ubisoft",
+        "launcher"
+      ]
+    },
+    {
+      "id": "Mojang.MinecraftLauncher",
+      "name": "Minecraft Launcher",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "minecraft",
+        "sandbox"
+      ]
+    },
+    {
+      "id": "Google.PlayGames",
+      "name": "Google Play Games",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "android",
+        "pc"
+      ]
+    },
+    {
+      "id": "Libretro.RetroArch",
+      "name": "RetroArch",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "emulator",
+        "retro",
+        "console"
+      ]
+    },
+    {
+      "id": "PPSSPPTeam.PPSSPP",
+      "name": "PPSSPP",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "emulator",
+        "psp",
+        "console"
+      ]
+    },
+    {
+      "id": "ItchIo.Itch",
+      "name": "itch",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "indie",
+        "launcher"
+      ]
+    },
+    {
+      "id": "RockstarGames.Launcher",
+      "name": "Rockstar Games Launcher",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "rockstar",
+        "launcher"
+      ]
+    },
+    {
+      "id": "Bethesda.Launcher",
+      "name": "Bethesda.net Launcher",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "games",
+        "bethesda",
+        "launcher",
+        "legacy"
+      ],
+      "note": "Bethesda retired this launcher in 2022 and moved its games to Steam"
+    },
+    {
+      "id": "Cemu.Cemu",
+      "name": "Cemu",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "emulator",
+        "wii-u",
+        "nintendo"
+      ]
+    },
+    {
+      "id": "Overwolf.CurseForge",
+      "name": "CurseForge",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "mods",
+        "minecraft",
+        "launcher"
+      ]
+    },
+    {
+      "id": "Nvidia.GeForceNow",
+      "name": "GeForce NOW",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "cloud-gaming",
+        "nvidia",
+        "streaming"
+      ]
+    },
+    {
+      "id": "Modrinth.ModrinthApp",
+      "name": "Modrinth App",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Gaming & Emulation",
+      "tags": [
+        "mods",
+        "minecraft",
+        "launcher"
+      ]
+    },
+    {
+      "id": "abbodi1406.vcredist",
+      "name": "Visual C++ Redistributable AIO",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "aio",
+        "runtime"
+      ]
+    },
+    {
+      "id": "Microsoft.VCRedist.2015+.x64",
+      "name": "Microsoft Visual C++ v14 Redistributable (x64)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x64",
+        "runtime"
+      ]
+    },
+    {
+      "id": "Microsoft.VCRedist.2015+.x86",
+      "name": "Microsoft Visual C++ v14 Redistributable (x86)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x86",
+        "runtime"
+      ]
+    },
+    {
+      "id": "Microsoft.VCRedist.2013.x64",
+      "name": "Microsoft Visual C++ 2013 Redistributable (x64)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x64",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2013.x86",
+      "name": "Microsoft Visual C++ 2013 Redistributable (x86)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x86",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2012.x64",
+      "name": "Microsoft Visual C++ 2012 Redistributable (x64)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x64",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2012.x86",
+      "name": "Microsoft Visual C++ 2012 Redistributable (x86)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x86",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2010.x64",
+      "name": "Microsoft Visual C++ 2010 x64 Redistributable",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x64",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2010.x86",
+      "name": "Microsoft Visual C++ 2010 x86 Redistributable",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x86",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2008.x64",
+      "name": "Microsoft Visual C++ 2008 Redistributable - x64",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x64",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2008.x86",
+      "name": "Microsoft Visual C++ 2008 Redistributable - x86",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x86",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2005.x64",
+      "name": "Microsoft Visual C++ 2005 Redistributable (x64)",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x64",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCRedist.2005.x86",
+      "name": "Microsoft Visual C++ 2005 Redistributable",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "vcredist",
+        "x86",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.VCLibs.Desktop.14",
+      "name": "Microsoft Visual C++ 2015 UWP Desktop Runtime Package",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "uwp",
+        "runtime",
+        "windows"
+      ]
+    },
+    {
+      "id": "Microsoft.VSTOR",
+      "name": "Microsoft Visual Studio 2010 Tools for Office Runtime",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "office",
+        "vsto",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.10",
+      "name": "Microsoft .NET Windows Desktop Runtime 10.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "lts"
+      ]
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.9",
+      "name": "Microsoft .NET Windows Desktop Runtime 9.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 9 is out of support; keep only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.8",
+      "name": "Microsoft .NET Windows Desktop Runtime 8.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 8 support ended 2026-11-10; keep only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.10",
+      "name": "Microsoft .NET Runtime 10.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "lts"
+      ]
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.9",
+      "name": "Microsoft .NET Runtime 9.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 9 is out of support; keep only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.8",
+      "name": "Microsoft .NET Runtime 8.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 8 support ended 2026-11-10; keep only for apps that still need it"
+    },
+    {
+      "id": "Oracle.JavaRuntimeEnvironment",
+      "name": "Java 8",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "java",
+        "jre",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.XNARedist",
+      "name": "Microsoft XNA Framework Redistributable Refresh",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "xna",
+        "gaming",
+        "runtime",
+        "legacy"
+      ],
+      "note": "Vendor support has ended; install only for older apps that need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.11",
+      "name": "Microsoft .NET Runtime 11.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "sts"
+      ]
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.7",
+      "name": "Microsoft .NET Windows Desktop Runtime 7.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 7 support ended May 2024; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.7",
+      "name": "Microsoft .NET Runtime 7.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 7 support ended May 2024; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.6",
+      "name": "Microsoft .NET Windows Desktop Runtime 6.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 6 support ended Nov 2024; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.6",
+      "name": "Microsoft .NET Runtime 6.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 6 support ended Nov 2024; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.5",
+      "name": "Microsoft .NET Windows Desktop Runtime 5.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 5 support ended May 2022; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.5",
+      "name": "Microsoft .NET Runtime 5.0",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET 5 support ended May 2022; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.DesktopRuntime.3_1",
+      "name": "Microsoft .NET Windows Desktop Runtime 3.1",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "desktop",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET Core 3.1 support ended Dec 2022; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.Runtime.3_1",
+      "name": "Microsoft .NET Runtime 3.1",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "cli",
+        "runtime",
+        "legacy"
+      ],
+      "note": ".NET Core 3.1 support ended Dec 2022; install only for apps that still need it"
+    },
+    {
+      "id": "Microsoft.DotNet.SDK.3_1",
+      "name": "Microsoft .NET SDK 3.1",
+      "manager": "winget",
+      "source": "winget",
+      "group": "Runtimes & Libraries",
+      "tags": [
+        "dotnet",
+        "sdk",
+        "dev",
+        "legacy"
+      ],
+      "note": ".NET Core 3.1 support ended Dec 2022; install only for projects that still need it"
+    }
+  ],
+  "presets": [
+    {
+      "key": "FreshWindows",
+      "label": "Fresh Windows Setup",
+      "ids": [
+        "Google.Chrome",
+        "7zip.7zip",
+        "Bitwarden.Bitwarden",
+        "Microsoft.PowerToys",
+        "UniKey.UniKey",
+        "VideoLAN.VLC",
+        "SumatraPDF.SumatraPDF",
+        "abbodi1406.vcredist"
+      ]
+    },
+    {
+      "key": "DevWorkstation",
+      "label": "Developer Setup",
+      "ids": [
+        "Microsoft.VisualStudioCode",
+        "Git.Git",
+        "GitHub.GitHubDesktop",
+        "Microsoft.WindowsTerminal",
+        "Docker.DockerDesktop",
+        "Microsoft.WSL",
+        "OpenJS.NodeJS.LTS",
+        "astral-sh.uv",
+        "Anthropic.ClaudeCode",
+        "DBBrowserForSQLite.DBBrowserForSQLite"
+      ]
+    }
+  ]
+}
