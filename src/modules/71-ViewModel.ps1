@@ -1,16 +1,77 @@
 # ==============================================================================
-# ViewModel.ps1 - row objects for the DataGrid
+# ViewModel.ps1 - row objects for the DataGrid, and the state of each group header
 # AppItem raises PropertyChanged, so the grid updates by itself.
 # The class name carries the version: a PowerShell session cannot reload a changed type.
 # ==============================================================================
 
-if (-not ('BatchInstallerV21.AppItem' -as [type])) {
+if (-not ('BatchInstallerV22.AppItem' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 
-namespace BatchInstallerV21
+namespace BatchInstallerV22
 {
+    // Header state of one group in the app list. There is one object per group name, and
+    // every AppItem of that group points to it, so the header can bind to Items[0].GroupState
+    // and the open/closed state survives the view refresh that rebuilds the group headers.
+    public class AppGroup : INotifyPropertyChanged
+    {
+        private static readonly Dictionary<string, AppGroup> All = new Dictionary<string, AppGroup>(StringComparer.OrdinalIgnoreCase);
+
+        public static AppGroup For(string name)
+        {
+            string key = name ?? "";
+            AppGroup g;
+            if (!All.TryGetValue(key, out g)) { g = new AppGroup(key); All[key] = g; }
+            return g;
+        }
+
+        public static void SetAllExpanded(bool expanded)
+        {
+            foreach (AppGroup g in All.Values) { g.IsExpanded = expanded; }
+        }
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        private void Raise(string propertyName)
+        {
+            PropertyChangedEventHandler handler = PropertyChanged;
+            if (handler != null) { handler(this, new PropertyChangedEventArgs(propertyName)); }
+        }
+
+        private AppGroup(string name) { Name = name; }
+
+        public string Name { get; private set; }
+
+        private bool _isExpanded = true;
+        public bool IsExpanded
+        {
+            get { return _isExpanded; }
+            set { if (_isExpanded != value) { _isExpanded = value; Raise("IsExpanded"); } }
+        }
+
+        private int _tickedCount;
+        public int TickedCount { get { return _tickedCount; } }
+        public string TickedText { get { return _tickedCount > 0 ? _tickedCount + " ticked" : ""; } }
+
+        // Bound two-way to the header box. A click stores the toggled value here, then
+        // SetCounts puts back the real state (true = all shown ticked, null = some).
+        private bool? _tickState = false;
+        public bool? TickState
+        {
+            get { return _tickState; }
+            set { _tickState = value; }
+        }
+
+        public void SetCounts(int shown, int ticked)
+        {
+            bool? state = ticked <= 0 ? (bool?)false : (ticked >= shown ? (bool?)true : null);
+            if (_tickedCount != ticked) { _tickedCount = ticked; Raise("TickedCount"); Raise("TickedText"); }
+            if (_tickState != state) { _tickState = state; Raise("TickState"); }
+        }
+    }
+
     public class AppItem : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler PropertyChanged;
@@ -25,7 +86,13 @@ namespace BatchInstallerV21
         public string Name { get; set; }
         public string Manager { get; set; }
         public string Source { get; set; }
-        public string Group { get; set; }
+        private string _group = "";
+        public string Group
+        {
+            get { return _group; }
+            set { _group = value ?? ""; GroupState = AppGroup.For(_group); }
+        }
+        public AppGroup GroupState { get; private set; }
         public string PinVersion { get; set; }
         public bool IsPaid { get; set; }
         public string Note { get; set; }
@@ -164,7 +231,7 @@ function New-AppViewModel {
     }
     if ([string]::IsNullOrWhiteSpace($Name)) { $Name = $Id }
 
-    $item = New-Object BatchInstallerV21.AppItem
+    $item = New-Object BatchInstallerV22.AppItem
     $item.Id         = $Id
     $item.Name       = $Name
     $item.Manager    = $Manager.ToLowerInvariant()
@@ -203,7 +270,7 @@ $CatalogLookup = @{}
 foreach ($entry in $Catalog.Apps) { $CatalogLookup[$entry.Id.ToLowerInvariant()] = $entry }
 
 # --- Rows ---------------------------------------------------------------------
-$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV21.AppItem]'
+$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV22.AppItem]'
 foreach ($entry in $Catalog.Apps) {
     $Apps.Add((New-AppViewModel -Id $entry.Id -Name $entry.Name -Manager $entry.Manager -Source $entry.Source `
         -Group $entry.Group -Tags $entry.Tags -IsPaid $entry.IsPaid -Note $entry.Note -PinVersion $entry.PinVersion -Lookup $CatalogLookup))

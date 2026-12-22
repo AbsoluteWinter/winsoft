@@ -6,38 +6,11 @@
 $Reader = (New-Object System.Xml.XmlNodeReader $XAML)
 $Window = [Windows.Markup.XamlReader]::Load($Reader)
 
-$TxtSearch              = $Window.FindName("TxtSearch")
-$TxtSearchHint          = $Window.FindName("TxtSearchHint")
-$CmbGroup               = $Window.FindName("CmbGroup")
-$CmbTag                 = $Window.FindName("CmbTag")
-$CmbStatus              = $Window.FindName("CmbStatus")
-$CmbSource              = $Window.FindName("CmbSource")
-$ChkSelectedOnly        = $Window.FindName("ChkSelectedOnly")
-$BtnReset               = $Window.FindName("BtnReset")
-$GridApps               = $Window.FindName("GridApps")
-$PanelEmpty             = $Window.FindName("PanelEmpty")
-$ChkHeaderSelect        = $Window.FindName("ChkHeaderSelect")
-$BtnSelectVisible       = $Window.FindName("BtnSelectVisible")
-$BtnDeselectAll         = $Window.FindName("BtnDeselectAll")
-$TxtStatus              = $Window.FindName("TxtStatus")
-$TxtSelectionHint       = $Window.FindName("TxtSelectionHint")
-$BtnRefreshInstalled    = $Window.FindName("BtnRefreshInstalled")
-$BtnImport              = $Window.FindName("BtnImport")
-$BtnAbout               = $Window.FindName("BtnAbout")
-$BtnExport              = $Window.FindName("BtnExport")
-$BtnInstall             = $Window.FindName("BtnInstall")
-$PresetPanel            = $Window.FindName("PresetPanel")
-$ChkSkipInstalledPreset = $Window.FindName("ChkSkipInstalledPreset")
-$ChkRunAsAdmin          = $Window.FindName("ChkRunAsAdmin")
-$DotWinget              = $Window.FindName("DotWinget")
-$DotChoco               = $Window.FindName("DotChoco")
-$DotScoop               = $Window.FindName("DotScoop")
-$TxtWingetState         = $Window.FindName("TxtWingetState")
-$TxtChocoState          = $Window.FindName("TxtChocoState")
-$TxtScoopState          = $Window.FindName("TxtScoopState")
-$BtnSetupWinget         = $Window.FindName("BtnSetupWinget")
-$BtnSetupChoco          = $Window.FindName("BtnSetupChoco")
-$BtnSetupScoop          = $Window.FindName("BtnSetupScoop")
+# Every x:Name in MainWindow.xaml becomes a variable with the same name
+$XAML.SelectNodes("//@*[local-name()='Name' and namespace-uri()='http://schemas.microsoft.com/winfx/2006/xaml']") | ForEach-Object {
+    $element = $Window.FindName($_.Value)
+    if ($element) { Set-Variable -Name $_.Value -Value $element }
+}
 
 # Fit small screens (for example 1366 x 768 laptops)
 $workArea = [System.Windows.SystemParameters]::WorkArea

@@ -1,10 +1,12 @@
 <#
 .SYNOPSIS
-Windows Software Batch Installer v2.1.1 - single-file edition for irm | iex.
+Windows Software Batch Installer v2.2.0 - single-file edition for irm | iex.
 
 .DESCRIPTION
 Pick apps in a GUI and install them with winget, pip, Chocolatey or Scoop. Everything is in
 this one file, including the app catalog, so it can run straight from a URL.
+It can also free space taken by dev tools (package caches, project folders, Docker, WSL) and
+back up or restore Local Group Policy.
 The GUI can install winget, Chocolatey and Scoop themselves, and the install script sets up
 Chocolatey or Scoop by itself when a ticked app needs it.
 
@@ -57,8 +59,8 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 # ==============================================================================
 
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "2.1.1"
-$ScriptReleaseDate = "2026-12-12"
+$ScriptVersion     = "2.2.0"
+$ScriptReleaseDate = "2026-12-23"
 $ScriptAuthor      = "Nam Hoang"
 
 
@@ -205,6 +207,76 @@ function Read-AppCatalog {
     }
 }
 
+# ==============================================================================
+# Settings.ps1 - user settings, kept in %APPDATA%\Winsoft\settings.json
+# The file is only written when the user changes something.
+# ==============================================================================
+
+$SettingsPath = Join-Path $env:APPDATA 'Winsoft\settings.json'
+
+function Read-WinsoftSettings {
+    <#
+    .SYNOPSIS
+    Load settings.json. Missing or invalid values fall back to the defaults.
+
+    .OUTPUTS
+    Hashtable with DeleteMode (smart, recycle, permanent), MinAgeDays, ProjectFolders,
+    PolicyFolder and LgpoPath.
+    #>
+    [OutputType([hashtable])]
+    param([string]$Path = $SettingsPath)
+
+    $settings = @{
+        DeleteMode     = 'smart'
+        MinAgeDays     = 30
+        ProjectFolders = $null      # $null = not chosen yet, use Get-DefaultProjectFolders
+        PolicyFolder   = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Winsoft\Group Policy'
+        LgpoPath       = ''
+    }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $settings }
+    try { $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json }
+    catch { return $settings }
+    if ($null -eq $doc) { return $settings }
+
+    $mode = [string](Get-JsonValue $doc 'delete_mode' '')
+    if (@('smart', 'recycle', 'permanent') -contains $mode) { $settings.DeleteMode = $mode }
+    $age = 0
+    if ([int]::TryParse([string](Get-JsonValue $doc 'min_age_days' ''), [ref]$age) -and $age -ge 0 -and $age -le 3650) { $settings.MinAgeDays = $age }
+    if ($doc.PSObject.Properties['project_folders'] -and $null -ne $doc.project_folders) {
+        $settings.ProjectFolders = [string[]]@($doc.project_folders | Where-Object { $_ })
+    }
+    $settings.PolicyFolder = [string](Get-JsonValue $doc 'policy_folder' $settings.PolicyFolder)
+    $settings.LgpoPath     = [string](Get-JsonValue $doc 'lgpo_path' '')
+    return $settings
+}
+
+function Save-WinsoftSettings {
+    param([Parameter(Mandatory)][hashtable]$Settings, [string]$Path = $SettingsPath)
+    $doc = [ordered]@{
+        schema_version  = 1
+        delete_mode     = $Settings.DeleteMode
+        min_age_days    = $Settings.MinAgeDays
+        project_folders = $Settings.ProjectFolders
+        policy_folder   = $Settings.PolicyFolder
+        lgpo_path       = $Settings.LgpoPath
+    }
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop }
+    ConvertTo-Json -InputObject $doc -Depth 4 | Set-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop
+}
+
+function Get-DefaultProjectFolders {
+    # Usual places for code: in the user profile, and in the root of every fixed drive
+    $candidates = New-Object System.Collections.Generic.List[string]
+    foreach ($n in @('source\repos', 'Projects', 'repos', 'dev', 'code', 'src', 'GitHub', 'Documents\GitHub', 'Documents\Projects')) {
+        $candidates.Add((Join-Path $env:USERPROFILE $n))
+    }
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ($d.DriveType -ne [IO.DriveType]::Fixed) { continue }
+        foreach ($n in @('Projects', 'repos', 'dev', 'code', 'src', 'GitHub')) { $candidates.Add($d.Name + $n) }
+    }
+    return [string[]]@($candidates | Where-Object { [IO.Directory]::Exists($_) } | Select-Object -Unique)
+}
 # ==============================================================================
 # Bootstrap.ps1 - find or install winget, Chocolatey and Scoop
 # Ensure-WingetInstalled is also copied, as text, into every generated install
@@ -1016,6 +1088,1132 @@ function Resolve-InstallState {
     return $notInstalled
 }
 
+# ==============================================================================
+# CleanTypes.ps1 - C# used by the cleanup scan and by the cleanup itself
+# Compiled on the first scan, in the background. Windows PowerShell 5.1 compiles with a
+# C# 5 compiler, so no newer syntax here. After a change, rename the WinsoftCleanN
+# namespace everywhere: a PowerShell session cannot reload a changed type.
+#
+# File work goes through the Win32 API with \\?\ paths, because node_modules folders often
+# pass the 260 character limit. Links and junctions are never followed.
+# ==============================================================================
+
+$CleanTypeCode = @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace WinsoftClean1
+{
+    public class CleanItem : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler PropertyChanged;
+        private void Raise(string n)
+        {
+            PropertyChangedEventHandler h = PropertyChanged;
+            if (h != null) { h(this, new PropertyChangedEventArgs(n)); }
+        }
+
+        public string Name { get; set; }
+        public string Detail { get; set; }
+        public string Category { get; set; }
+        public string Action { get; set; }      // contents, folder, docker, pnpm, vhdx
+        public string Argument { get; set; }
+        public string[] Paths { get; set; }
+        public string Level { get; set; }       // Automatic, Reinstall, Check first
+        public string Note { get; set; }
+        public bool Suggested { get; set; }
+        public DateTime LastUsed { get; set; }
+        public bool SizeKnown { get; set; }     // false: Size is the file on disk, not what cleaning frees
+
+        private long _size;
+        public long Size { get { return _size; } set { _size = value; Raise("Size"); Raise("SizeText"); } }
+        public string SizeText { get { return SizeKnown ? Disk.Format(_size) : "up to " + Disk.Format(_size); } }
+
+        private bool _isSelected;
+        public bool IsSelected { get { return _isSelected; } set { if (_isSelected != value) { _isSelected = value; Raise("IsSelected"); } } }
+
+        private string _result = "";
+        public string Result { get { return _result; } set { _result = value ?? ""; Raise("Result"); Raise("HasResult"); } }
+        public bool HasResult { get { return _result.Length > 0; } }
+
+        public string LastUsedText
+        {
+            get
+            {
+                if (LastUsed == DateTime.MinValue) { return ""; }
+                int days = (int)(DateTime.UtcNow - LastUsed).TotalDays;
+                if (days <= 0) { return "Today"; }
+                if (days == 1) { return "Yesterday"; }
+                if (days < 60) { return days + " days ago"; }
+                if (days < 730) { return (days / 30) + " months ago"; }
+                return (days / 365) + " years ago";
+            }
+        }
+        public string LevelColor { get { return Level == "Automatic" ? "#15803D" : Level == "Reinstall" ? "#1D4ED8" : "#B45309"; } }
+        public string LevelBackground { get { return Level == "Automatic" ? "#DCFCE7" : Level == "Reinstall" ? "#DBEAFE" : "#FEF3C7"; } }
+    }
+
+    // Shared between the window and the background work
+    public class CleanProgress
+    {
+        public volatile bool Cancel;
+        public volatile string Text = "";
+    }
+
+    public class TreeInfo
+    {
+        public long Bytes;
+        public long Files;
+        public DateTime Newest = DateTime.MinValue;
+    }
+
+    public class DeleteResult
+    {
+        public long Bytes;
+        public int Failed;
+        public string Error;
+    }
+
+    public struct Entry
+    {
+        public string Name;
+        public bool IsDir;
+        public bool IsLink;
+        public bool IsReadOnly;
+        public long Size;
+        public DateTime Written;
+    }
+
+    public static class Disk
+    {
+        private const uint AttrReadOnly = 0x1, AttrDirectory = 0x10, AttrNormal = 0x80, AttrReparse = 0x400;
+        private const uint TagSymlink = 0xA000000C, TagMountPoint = 0xA0000003, NameSurrogate = 0x20000000;
+        private static readonly IntPtr Invalid = new IntPtr(-1);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct FindData
+        {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            public uint SizeHigh, SizeLow, Reserved0, Reserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string FileName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct ShFileOp
+        {
+            public IntPtr Hwnd;
+            public uint Func;
+            public IntPtr From;
+            public IntPtr To;
+            public ushort Flags;
+            public int Aborted;
+            public IntPtr NameMappings;
+            public IntPtr Title;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr FindFirstFileExW(string name, int infoLevel, out FindData data, int searchOp, IntPtr filter, int flags);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool FindNextFileW(IntPtr h, out FindData data);
+        [DllImport("kernel32.dll")] private static extern bool FindClose(IntPtr h);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool DeleteFileW(string p);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool RemoveDirectoryW(string p);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool MoveFileExW(string a, string b, int flags);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool SetFileAttributesW(string p, uint a);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern uint GetFileAttributesW(string p);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateFileW(string p, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(IntPtr h, StringBuilder sb, uint len, uint flags);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHFileOperationW(ref ShFileOp op);
+
+        public static string Format(long b)
+        {
+            if (b < 1024) { return b + " B"; }
+            double v = b; string[] u = { "B", "KB", "MB", "GB", "TB" }; int i = 0;
+            while (v >= 1024 && i < 4) { v /= 1024; i++; }
+            return v.ToString(v >= 100 || i < 2 ? "0" : "0.0", System.Globalization.CultureInfo.InvariantCulture) + " " + u[i];
+        }
+
+        public static string Long(string p)
+        {
+            if (p.StartsWith(@"\\?\")) { return p; }
+            if (p.StartsWith(@"\\")) { return @"\\?\UNC\" + p.Substring(2); }
+            return @"\\?\" + p;
+        }
+
+        public static bool Exists(string p) { return GetFileAttributesW(Long(p)) != 0xFFFFFFFF; }
+        public static bool IsDirectory(string p) { uint a = GetFileAttributesW(Long(p)); return a != 0xFFFFFFFF && (a & AttrDirectory) != 0; }
+        public static bool IsLink(string p) { uint a = GetFileAttributesW(Long(p)); return a != 0xFFFFFFFF && (a & AttrReparse) != 0; }
+
+        // Entries of one folder. A folder that cannot be opened returns null.
+        public static List<Entry> List(string dir)
+        {
+            FindData d;
+            // 1 = FindExInfoBasic (no short names), 2 = FIND_FIRST_EX_LARGE_FETCH
+            IntPtr h = FindFirstFileExW(Long(dir).TrimEnd('\\') + @"\*", 1, out d, 0, IntPtr.Zero, 2);
+            if (h == Invalid) { return null; }
+            List<Entry> list = new List<Entry>();
+            try
+            {
+                do
+                {
+                    if (d.FileName == "." || d.FileName == "..") { continue; }
+                    Entry e = new Entry();
+                    e.Name = d.FileName;
+                    e.IsDir = (d.Attributes & AttrDirectory) != 0;
+                    e.IsReadOnly = (d.Attributes & AttrReadOnly) != 0;
+                    // OneDrive and similar mark normal files as reparse points; only real links count
+                    e.IsLink = (d.Attributes & AttrReparse) != 0 &&
+                        (d.Reserved0 == TagSymlink || d.Reserved0 == TagMountPoint || (d.Reserved0 & NameSurrogate) != 0);
+                    e.Size = ((long)d.SizeHigh << 32) | d.SizeLow;
+                    long ft = ((long)d.Written.dwHighDateTime << 32) | (uint)d.Written.dwLowDateTime;
+                    try { e.Written = DateTime.FromFileTimeUtc(ft); } catch (ArgumentOutOfRangeException) { e.Written = DateTime.MinValue; }
+                    list.Add(e);
+                } while (FindNextFileW(h, out d));
+            }
+            finally { FindClose(h); }
+            return list;
+        }
+
+        public static TreeInfo Measure(string root, CleanProgress progress)
+        {
+            TreeInfo info = new TreeInfo();
+            DateTime now = DateTime.UtcNow;
+            Stack<string> todo = new Stack<string>();
+            todo.Push(root);
+            while (todo.Count > 0 && !progress.Cancel)
+            {
+                string dir = todo.Pop();
+                List<Entry> entries = List(dir);
+                if (entries == null) { continue; }
+                foreach (Entry e in entries)
+                {
+                    if (e.IsLink) { continue; }
+                    if (e.IsDir) { todo.Push(dir + "\\" + e.Name); continue; }
+                    info.Bytes += e.Size;
+                    info.Files++;
+                    if (e.Written > info.Newest && e.Written <= now) { info.Newest = e.Written; }
+                }
+            }
+            return info;
+        }
+
+        // ---- Safety -------------------------------------------------------------------
+
+        // Where a path really is, after junctions, links and subst drives. Null when unknown.
+        public static string FinalPath(string p)
+        {
+            // FILE_FLAG_BACKUP_SEMANTICS opens folders; access 0 only reads metadata
+            IntPtr h = CreateFileW(Long(p), 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+            if (h == Invalid) { return null; }
+            try
+            {
+                StringBuilder sb = new StringBuilder(32768);
+                uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+                if (n == 0 || n >= sb.Capacity) { return null; }
+                string r = sb.ToString();
+                if (r.StartsWith(@"\\?\UNC\")) { return @"\\" + r.Substring(8); }
+                if (r.StartsWith(@"\\?\")) { return r.Substring(4); }
+                return r;
+            }
+            finally { CloseHandle(h); }
+        }
+
+        private static bool Under(string path, string parent)
+        {
+            string a = path.TrimEnd('\\') + "\\", b = parent.TrimEnd('\\') + "\\";
+            return a.StartsWith(b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Null when the folder may be cleaned, otherwise the reason why not.
+        // keep: folders that must never be cleaned or lie inside a cleaned folder
+        // system: folders that nothing is cleaned in
+        public static string WhyUnsafe(string path, string[] keep, string[] system)
+        {
+            string full;
+            try { full = Path.GetFullPath(path); } catch (Exception) { return "The path is not valid"; }
+            string real = FinalPath(full);
+            if (real == null) { return "The folder could not be opened"; }
+            foreach (string p in new string[] { full, real })
+            {
+                if (p.Length < 4 || p[1] != ':' || p[2] != '\\') { return "Not a folder on a local drive"; }
+                foreach (string k in keep) { if (!string.IsNullOrEmpty(k) && Under(k, p)) { return "It holds " + k; } }
+                foreach (string s in system) { if (!string.IsNullOrEmpty(s) && Under(p, s)) { return "It is a Windows system folder"; } }
+            }
+            return null;
+        }
+
+        // ---- Deleting -----------------------------------------------------------------
+
+        private static void DeleteTree(string path, DeleteResult r)
+        {
+            // Two passes over an explicit stack: files first, then folders from the deepest up
+            List<string> dirs = new List<string>();
+            Stack<string> todo = new Stack<string>();
+            todo.Push(path);
+            while (todo.Count > 0)
+            {
+                string dir = todo.Pop();
+                dirs.Add(dir);
+                List<Entry> entries = List(dir);
+                if (entries == null) { r.Failed++; continue; }
+                foreach (Entry e in entries)
+                {
+                    string p = Long(dir + "\\" + e.Name);
+                    if (e.IsReadOnly) { SetFileAttributesW(p, AttrNormal); }
+                    if (e.IsDir && !e.IsLink) { todo.Push(dir + "\\" + e.Name); continue; }
+                    // For a link, this removes the link and leaves its target alone
+                    bool ok = e.IsDir ? RemoveDirectoryW(p) : DeleteFileW(p);
+                    if (ok) { if (!e.IsLink) { r.Bytes += e.Size; } }
+                    else { r.Failed++; if (r.Error == null) { r.Error = LastError(); } }
+                }
+            }
+            for (int i = dirs.Count - 1; i >= 0; i--)
+            {
+                if (!RemoveDirectoryW(Long(dirs[i])) && r.Failed == 0) { r.Failed++; r.Error = LastError(); }
+            }
+        }
+
+        private static string LastError() { return new Win32Exception(Marshal.GetLastWin32Error()).Message; }
+
+        // Windows refuses to rename a folder while a program has a file open in it. So a rename
+        // is an all-or-nothing "in use" test, done before the first file is deleted.
+        private static string SetAside(string path, DeleteResult r)
+        {
+            string temp = Path.GetDirectoryName(path).TrimEnd('\\') + "\\.winsoft-del-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            if (MoveFileExW(Long(path), Long(temp), 0)) { return temp; }
+            r.Failed++;
+            r.Error = "In use: " + LastError();
+            return null;
+        }
+
+        public static DeleteResult DeleteFolder(string path)
+        {
+            DeleteResult r = new DeleteResult();
+            if (IsLink(path)) { r.Failed = 1; r.Error = "It is a link"; return r; }
+            string temp = SetAside(path, r);
+            if (temp == null) { return r; }
+            DeleteTree(temp, r);
+            // Give what is left its own name back, so the user finds it where it was
+            if (r.Failed > 0 && Exists(temp)) { MoveFileExW(Long(temp), Long(path), 0); }
+            return r;
+        }
+
+        public static DeleteResult RecycleFolder(string path, IntPtr hwnd, CleanProgress progress)
+        {
+            DeleteResult r = new DeleteResult();
+            if (IsLink(path)) { r.Failed = 1; r.Error = "It is a link"; return r; }
+            long bytes = Measure(path, progress).Bytes;
+            if (progress.Cancel) { return r; }
+            string temp = SetAside(path, r);
+            if (temp == null) { return r; }
+            if (!MoveFileExW(Long(temp), Long(path), 0)) { r.Failed++; r.Error = "It is now named " + temp + ": " + LastError(); return r; }
+
+            ShFileOp op = new ShFileOp();
+            op.Hwnd = hwnd;
+            op.Func = 3;    // FO_DELETE
+            // ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI | WANTNUKEWARNING: the last one makes
+            // Windows ask first when a folder is too big for the Recycle Bin
+            op.Flags = 0x0040 | 0x0010 | 0x0004 | 0x0400 | 0x4000;
+            op.From = Marshal.StringToHGlobalUni(path + "\0");  // the list ends with two nulls
+            int code;
+            try { code = SHFileOperationW(ref op); }
+            finally { Marshal.FreeHGlobal(op.From); }
+            if (!Exists(path)) { r.Bytes = bytes; return r; }
+            r.Failed++;
+            r.Error = op.Aborted != 0 ? "Cancelled" : "The Recycle Bin did not accept it (code " + code + ")";
+            return r;
+        }
+
+        // Empty a cache folder but keep the folder itself, which may be a junction to another drive
+        public static DeleteResult ClearFolder(string path, bool recycle, IntPtr hwnd, CleanProgress progress)
+        {
+            DeleteResult total = new DeleteResult();
+            List<Entry> entries = List(path);
+            if (entries == null) { total.Failed = 1; total.Error = "The folder could not be opened"; return total; }
+            foreach (Entry e in entries)
+            {
+                if (progress.Cancel) { break; }
+                string p = path.TrimEnd('\\') + "\\" + e.Name;
+                if (e.IsLink) { continue; }
+                DeleteResult r = new DeleteResult();
+                if (recycle && e.IsDir) { r = RecycleFolder(p, hwnd, progress); }
+                else if (e.IsDir) { r = DeleteFolder(p); }
+                else
+                {
+                    if (e.IsReadOnly) { SetFileAttributesW(Long(p), AttrNormal); }
+                    if (DeleteFileW(Long(p))) { r.Bytes = e.Size; } else { r.Failed = 1; r.Error = LastError(); }
+                }
+                total.Bytes += r.Bytes;
+                total.Failed += r.Failed;
+                if (total.Error == null) { total.Error = r.Error; }
+            }
+            return total;
+        }
+    }
+
+    public class ToolResult { public int Code = -1; public string Out = ""; public bool TimedOut; }
+
+    public static class Tool
+    {
+        // Run a console program without a window. Output is read on other threads, so a full
+        // pipe cannot block it, and a program that hangs is stopped after the timeout.
+        public static ToolResult Run(string exe, string[] args, int timeoutMs)
+        {
+            StringBuilder line = new StringBuilder();
+            foreach (string a in args)
+            {
+                if (a.IndexOf('"') >= 0) { throw new ArgumentException("Quote in argument"); }
+                if (line.Length > 0) { line.Append(' '); }
+                line.Append('"').Append(a.EndsWith("\\") ? a + "\\" : a).Append('"');
+            }
+            ProcessStartInfo si = new ProcessStartInfo(exe, line.ToString());
+            si.UseShellExecute = false; si.CreateNoWindow = true;
+            si.RedirectStandardOutput = true; si.RedirectStandardError = true;
+            si.StandardOutputEncoding = Encoding.UTF8;
+            si.EnvironmentVariables["GIT_OPTIONAL_LOCKS"] = "0";
+            si.EnvironmentVariables["WSL_UTF8"] = "1";
+            ToolResult r = new ToolResult();
+            StringBuilder o = new StringBuilder();
+            using (Process p = new Process())
+            {
+                p.StartInfo = si;
+                p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) { lock (o) { o.Append(e.Data).Append('\n'); } } };
+                p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { };
+                p.Start();
+                p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                if (!p.WaitForExit(timeoutMs)) { r.TimedOut = true; try { p.Kill(); } catch (Exception) { } return r; }
+                p.WaitForExit();    // flushes the output handlers
+                r.Code = p.ExitCode;
+            }
+            lock (o) { r.Out = o.ToString(); }
+            return r;
+        }
+    }
+
+    public class Artifact
+    {
+        public string Kind;
+        public string Path;
+        public string Project;
+        public bool InGit;          // the project folder has a .git
+        public bool NeedsGit;       // only offered when Git ignores the folder (dist, build, bin...)
+        public bool HasManifest = true;
+    }
+
+    // Walks project folders and finds what builds and package managers left behind
+    public class ProjectWalker
+    {
+        private class Node { public string Path; public string Project; public bool InGit; public int Depth; }
+
+        public readonly List<Artifact> Found = new List<Artifact>();
+        public readonly Dictionary<string, DateTime> Newest = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        private static HashSet<string> Set(string names)
+        {
+            return new HashSet<string>(names.Split(' '), StringComparer.OrdinalIgnoreCase);
+        }
+        private static readonly HashSet<string> Skip = Set(".git .hg .svn $RECYCLE.BIN Windows ProgramData AppData");
+        private static readonly HashSet<string> SkipSpaced = new HashSet<string>(
+            new string[] { "System Volume Information", "Program Files", "Program Files (x86)" }, StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> Markers = Set("package.json pyproject.toml setup.py requirements.txt Pipfile Cargo.toml go.mod pom.xml build.gradle build.gradle.kts pubspec.yaml composer.json");
+        private static readonly HashSet<string> PyCaches = Set("__pycache__ .pytest_cache .mypy_cache .ruff_cache");
+        private static readonly HashSet<string> WebCaches = Set(".next .nuxt .svelte-kit .turbo .parcel-cache .angular .astro");
+        private static readonly HashSet<string> Outputs = Set("dist build out coverage");
+        private static readonly HashSet<string> PyManifests = Set("pyproject.toml requirements.txt setup.py Pipfile environment.yml");
+
+        private static bool HasAny(HashSet<string> files, params string[] names)
+        {
+            foreach (string n in names) { if (files.Contains(n)) { return true; } }
+            return false;
+        }
+
+        private static Artifact Classify(string dir, string name, HashSet<string> files, bool dotnet)
+        {
+            Artifact a = new Artifact();
+            a.Path = dir + "\\" + name;
+            string n = name.ToLowerInvariant();
+            bool node = files.Contains("package.json");
+            bool gradle = HasAny(files, "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts");
+            if (n.StartsWith(".winsoft-del-")) { a.Kind = "Unfinished cleanup"; return a; }
+            if (n == "node_modules" && node) { a.Kind = "node_modules"; return a; }
+            if ((n == ".venv" || n == "venv" || n == "env") && Disk.Exists(a.Path + "\\pyvenv.cfg"))
+            {
+                a.Kind = "Python environment";
+                a.HasManifest = false;
+                foreach (string f in files) { if (PyManifests.Contains(f) || f.StartsWith("requirements", StringComparison.OrdinalIgnoreCase)) { a.HasManifest = true; } }
+                return a;
+            }
+            if (PyCaches.Contains(n)) { a.Kind = "Python caches"; return a; }
+            if ((n == ".tox" && HasAny(files, "tox.ini", "pyproject.toml", "setup.cfg")) || (n == ".nox" && files.Contains("noxfile.py")))
+            { a.Kind = "Python test environments"; return a; }
+            if (n == "target" && files.Contains("Cargo.toml")) { a.Kind = "Rust build (target)"; return a; }
+            if (n == "target" && files.Contains("pom.xml")) { a.Kind = "Maven build (target)"; a.NeedsGit = true; return a; }
+            if (n == ".gradle" && gradle) { a.Kind = "Gradle project cache"; return a; }
+            if (n == ".dart_tool" && files.Contains("pubspec.yaml")) { a.Kind = "Dart tool cache"; return a; }
+            if (WebCaches.Contains(n) && node) { a.Kind = "Web framework cache"; return a; }
+            if ((n == "obj" || n == "bin") && dotnet) { a.Kind = ".NET build (bin, obj)"; a.NeedsGit = true; return a; }
+            if (Outputs.Contains(n) && (node || gradle || HasAny(files, "pyproject.toml", "setup.py", "pubspec.yaml")))
+            { a.Kind = "Build output"; a.NeedsGit = true; return a; }
+            return null;
+        }
+
+        public void Walk(string root, CleanProgress progress)
+        {
+            DateTime now = DateTime.UtcNow;
+            Stack<Node> todo = new Stack<Node>();
+            Node first = new Node();
+            first.Path = root.TrimEnd('\\');
+            todo.Push(first);
+            while (todo.Count > 0 && !progress.Cancel)
+            {
+                Node node = todo.Pop();
+                List<Entry> entries = Disk.List(node.Path);
+                if (entries == null) { continue; }
+                HashSet<string> files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool git = false, marker = false, dotnet = false;
+                DateTime newest = DateTime.MinValue;
+                foreach (Entry e in entries)
+                {
+                    if (e.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) { git = true; }
+                    if (e.IsDir) { continue; }
+                    files.Add(e.Name);
+                    if (Markers.Contains(e.Name)) { marker = true; }
+                    if (e.Name.EndsWith("proj", StringComparison.OrdinalIgnoreCase) &&
+                        (e.Name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || e.Name.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase) ||
+                         e.Name.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase))) { dotnet = true; marker = true; }
+                    if (e.Written > newest && e.Written <= now) { newest = e.Written; }
+                }
+                if (git) { node.Project = node.Path; node.InGit = true; }
+                else if (node.Project == null && marker) { node.Project = node.Path; }
+                if (node.Project != null)
+                {
+                    progress.Text = node.Project;
+                    DateTime seen;
+                    if (!Newest.TryGetValue(node.Project, out seen) || newest > seen) { Newest[node.Project] = newest; }
+                }
+
+                foreach (Entry e in entries)
+                {
+                    if (!e.IsDir || e.IsLink || Skip.Contains(e.Name) || SkipSpaced.Contains(e.Name)) { continue; }
+                    Artifact a = Classify(node.Path, e.Name, files, dotnet);
+                    if (a != null)
+                    {
+                        a.Project = node.Project ?? node.Path;
+                        a.InGit = node.InGit;
+                        // Outside Git nobody can say whether dist or bin is generated, so leave it alone
+                        if (!a.NeedsGit || a.InGit) { Found.Add(a); continue; }
+                    }
+                    if (node.Depth >= 24) { continue; }
+                    // A node_modules or venv without its marker file is still not worth walking
+                    if (e.Name.Equals("node_modules", StringComparison.OrdinalIgnoreCase) || e.Name.Equals("site-packages", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    Node child = new Node();
+                    child.Path = node.Path + "\\" + e.Name; child.Project = node.Project; child.InGit = node.InGit; child.Depth = node.Depth + 1;
+                    todo.Push(child);
+                }
+            }
+        }
+    }
+}
+'@
+# ==============================================================================
+# CleanRules.ps1 - which caches the cleanup knows
+#
+# Fields: Name, Category, Level, Note, Path, and optionally
+#   Env / EnvSub  environment variable that moves the cache, and the part below it
+#   Proof         names that must exist in a folder that came from Env, in case the variable
+#                 points at something that is not a cache (wildcards allowed)
+#   Sub           clean only these folders below the base (wildcards allowed)
+#   Each          list every matching Sub folder as its own row
+# Level: Automatic   the tool fetches or rebuilds it by itself; ticked by default
+#        Reinstall   comes back only after an install or download command
+#        Check first may hold something that exists nowhere else
+# ==============================================================================
+
+$CleanRules = @(
+    # --- Package caches
+    @{ Name = 'uv cache'; Category = 'Package caches'; Level = 'Automatic'; Env = 'UV_CACHE_DIR'; Proof = @('CACHEDIR.TAG'); Path = '%LOCALAPPDATA%\uv\cache'
+       Note = 'Packages are downloaded again when needed. Files that a .venv on the same drive still uses stay on disk, so less space may be freed.' }
+    @{ Name = 'pip cache'; Category = 'Package caches'; Level = 'Automatic'; Env = 'PIP_CACHE_DIR'; Path = '%LOCALAPPDATA%\pip\cache'; Sub = @('http', 'http-v2', 'wheels', 'selfcheck'); Note = 'Packages are downloaded again when needed.' }
+    @{ Name = 'Poetry cache'; Category = 'Package caches'; Level = 'Automatic'; Env = 'POETRY_CACHE_DIR'; Path = '%LOCALAPPDATA%\pypoetry\Cache'; Sub = @('cache', 'artifacts'); Note = 'Virtual environments made by Poetry are kept.' }
+    @{ Name = 'pre-commit hooks'; Category = 'Package caches'; Level = 'Automatic'; Env = 'PRE_COMMIT_HOME'; Proof = @('db.db'); Path = '%USERPROFILE%\.cache\pre-commit'; Note = 'Hooks are installed again on the next commit, which needs internet.' }
+    @{ Name = 'npm cache'; Category = 'Package caches'; Level = 'Automatic'; Env = 'npm_config_cache'; Path = '%LOCALAPPDATA%\npm-cache'; Sub = @('_cacache', '_logs'); Note = 'Packages are downloaded again when needed.' }
+    @{ Name = 'npx packages'; Category = 'Package caches'; Level = 'Reinstall'; Env = 'npm_config_cache'; Path = '%LOCALAPPDATA%\npm-cache'; Sub = @('_npx'); Note = 'Tools started with npx, including MCP servers. Close programs that use them first; npx downloads them again.' }
+    @{ Name = 'Yarn cache'; Category = 'Package caches'; Level = 'Automatic'; Path = '%LOCALAPPDATA%\Yarn'; Sub = @('Cache', 'Berry\cache'); Note = 'Packages are downloaded again when needed.' }
+    @{ Name = 'pnpm metadata cache'; Category = 'Package caches'; Level = 'Automatic'; Path = '%LOCALAPPDATA%\pnpm-cache'; Note = 'Package information is downloaded again when needed.' }
+    @{ Name = 'Bun cache'; Category = 'Package caches'; Level = 'Automatic'; Env = 'BUN_INSTALL_CACHE_DIR'; Proof = @('*@*'); Path = '%USERPROFILE%\.bun\install\cache'; Note = 'Packages are downloaded again when needed.' }
+    @{ Name = 'Deno cache'; Category = 'Package caches'; Level = 'Automatic'; Env = 'DENO_DIR'; Path = '%LOCALAPPDATA%\deno'; Sub = @('deps', 'gen', 'npm', 'remote'); Note = 'Modules are downloaded again when needed. Saved local storage is kept.' }
+    @{ Name = 'Cargo registry and git checkouts'; Category = 'Package caches'; Level = 'Automatic'; Env = 'CARGO_HOME'; Path = '%USERPROFILE%\.cargo'; Sub = @('registry\cache', 'registry\src', 'git\checkouts', 'git\db'); Note = 'Crates are downloaded again on the next build. Installed programs are kept.' }
+    @{ Name = 'sccache'; Category = 'Package caches'; Level = 'Automatic'; Path = '%LOCALAPPDATA%\Mozilla\sccache\cache'; Note = 'The next build is slower.' }
+    @{ Name = 'Go build cache'; Category = 'Package caches'; Level = 'Automatic'; Env = 'GOCACHE'; Path = '%LOCALAPPDATA%\go-build'; Sub = @('[0-9a-f][0-9a-f]', 'fuzz'); Note = 'The next build is slower.' }
+    @{ Name = 'Go modules'; Category = 'Package caches'; Level = 'Automatic'; Env = 'GOPATH'; EnvSub = 'pkg\mod'; Path = '%USERPROFILE%\go\pkg\mod'; Note = 'Modules are downloaded again on the next build.' }
+    @{ Name = 'Gradle caches'; Category = 'Package caches'; Level = 'Automatic'; Env = 'GRADLE_USER_HOME'; Path = '%USERPROFILE%\.gradle'; Sub = @('caches', 'wrapper\dists'); Note = 'Gradle and its dependencies are downloaded again on the next build.' }
+    @{ Name = 'Maven repository'; Category = 'Package caches'; Level = 'Check first'; Path = '%USERPROFILE%\.m2\repository'; Note = 'Downloads come back by themselves, but packages you made with "mvn install" exist only here.' }
+    @{ Name = 'NuGet packages'; Category = 'Package caches'; Level = 'Automatic'; Env = 'NUGET_PACKAGES'; Proof = @('*\*\*.nupkg.metadata'); Path = '%USERPROFILE%\.nuget\packages'; Note = 'Packages are restored on the next build.' }
+    @{ Name = 'NuGet download cache'; Category = 'Package caches'; Level = 'Automatic'; Path = '%LOCALAPPDATA%\NuGet'; Sub = @('v3-cache', 'plugins-cache'); Note = 'Packages are downloaded again when needed.' }
+    @{ Name = 'Composer cache'; Category = 'Package caches'; Level = 'Automatic'; Env = 'COMPOSER_CACHE_DIR'; Path = '%LOCALAPPDATA%\Composer'; Sub = @('files', 'repo', 'vcs'); Note = 'Packages are downloaded again when needed.' }
+    @{ Name = 'Dart and Flutter packages'; Category = 'Package caches'; Level = 'Reinstall'; Env = 'PUB_CACHE'; Path = '%LOCALAPPDATA%\Pub\Cache'; Sub = @('hosted', 'git'); Note = 'Run "flutter pub get" or "dart pub get" in each project afterwards.' }
+    @{ Name = 'vcpkg binary cache'; Category = 'Package caches'; Level = 'Automatic'; Path = '%LOCALAPPDATA%\vcpkg\archives'; Note = 'Libraries are compiled again when needed, which can take long.' }
+    @{ Name = 'Scoop downloads'; Category = 'Package caches'; Level = 'Automatic'; Env = 'SCOOP'; EnvSub = 'cache'; Path = '%USERPROFILE%\scoop\cache'; Note = 'Installers of apps that are already installed.' }
+    @{ Name = 'Chocolatey downloads'; Category = 'Package caches'; Level = 'Automatic'; Path = '%TEMP%\chocolatey'; Note = 'Installers of apps that are already installed.' }
+    @{ Name = 'winget downloads'; Category = 'Package caches'; Level = 'Automatic'; Path = '%TEMP%\WinGet'; Note = 'Installers of apps that are already installed.' }
+
+    # --- Editors and AI
+    @{ Name = 'VS Code cache'; Category = 'Editors and AI'; Level = 'Automatic'; Path = '%APPDATA%\Code'; Sub = @('Cache', 'CachedData', 'CachedExtensionVSIXs', 'Code Cache', 'GPUCache', 'Service Worker\CacheStorage', 'logs'); Note = 'Settings, extensions and unsaved files are kept. Close VS Code first.' }
+    @{ Name = 'VS Code Insiders cache'; Category = 'Editors and AI'; Level = 'Automatic'; Path = '%APPDATA%\Code - Insiders'; Sub = @('Cache', 'CachedData', 'CachedExtensionVSIXs', 'Code Cache', 'GPUCache', 'Service Worker\CacheStorage', 'logs'); Note = 'Settings, extensions and unsaved files are kept. Close VS Code first.' }
+    @{ Name = 'Cursor cache'; Category = 'Editors and AI'; Level = 'Automatic'; Path = '%APPDATA%\Cursor'; Sub = @('Cache', 'CachedData', 'CachedExtensionVSIXs', 'Code Cache', 'GPUCache', 'Service Worker\CacheStorage', 'logs'); Note = 'Settings, extensions and chats are kept. Close Cursor first.' }
+    @{ Name = 'VS Code C++ index'; Category = 'Editors and AI'; Level = 'Automatic'; Path = '%LOCALAPPDATA%\Microsoft\vscode-cpptools\ipch'; Note = 'IntelliSense builds it again.' }
+    @{ Name = 'JetBrains caches'; Category = 'Editors and AI'; Level = 'Automatic'; Path = '%LOCALAPPDATA%\JetBrains'; Sub = @('*\caches', '*\index', '*\log', '*\tmp'); Note = 'The IDE indexes projects again. Settings and Local History are kept. Close the IDE first.' }
+    @{ Name = 'Electron downloads'; Category = 'Editors and AI'; Level = 'Automatic'; Path = '%LOCALAPPDATA%'; Sub = @('electron\Cache', 'electron-builder\Cache'); Note = 'Downloaded again on the next install or build.' }
+    @{ Name = 'Playwright browsers'; Category = 'Editors and AI'; Level = 'Reinstall'; Env = 'PLAYWRIGHT_BROWSERS_PATH'; Path = '%LOCALAPPDATA%\ms-playwright'; Sub = @('chromium*', 'firefox*', 'webkit*', 'ffmpeg*', 'winldd*'); Note = 'Run "playwright install" afterwards.' }
+    @{ Name = 'Puppeteer browsers'; Category = 'Editors and AI'; Level = 'Reinstall'; Env = 'PUPPETEER_CACHE_DIR'; Path = '%USERPROFILE%\.cache\puppeteer'; Sub = @('chrome*', 'firefox*'); Note = 'Run "npx puppeteer browsers install" afterwards.' }
+    @{ Name = 'Cypress'; Category = 'Editors and AI'; Level = 'Reinstall'; Path = '%LOCALAPPDATA%\Cypress\Cache'; Note = 'Run "npx cypress install" afterwards.' }
+    @{ Name = 'Hugging Face'; Category = 'Editors and AI'; Level = 'Reinstall'; Env = 'HF_HOME'; Path = '%USERPROFILE%\.cache\huggingface'; Sub = @('hub\models--*', 'hub\datasets--*', 'hub\spaces--*'); Each = $true; Note = 'Downloaded again the next time code asks for it. Gated models need access again.' }
+    @{ Name = 'Hugging Face transfer cache'; Category = 'Editors and AI'; Level = 'Automatic'; Env = 'HF_HOME'; Path = '%USERPROFILE%\.cache\huggingface'; Sub = @('xet'); Note = 'Only speeds up later downloads.' }
+    @{ Name = 'PyTorch models'; Category = 'Editors and AI'; Level = 'Reinstall'; Env = 'TORCH_HOME'; Path = '%USERPROFILE%\.cache\torch'; Sub = @('hub'); Note = 'Downloaded again the next time code asks for it.' }
+    @{ Name = 'Whisper models'; Category = 'Editors and AI'; Level = 'Reinstall'; Path = '%USERPROFILE%\.cache\whisper'; Note = 'Downloaded again the next time Whisper runs.' }
+    @{ Name = 'Ollama models (all)'; Category = 'Editors and AI'; Level = 'Check first'; Env = 'OLLAMA_MODELS'; Path = '%USERPROFILE%\.ollama\models'; Sub = @('blobs', 'manifests'); Note = 'Removes every model, also ones you built from a Modelfile. For one model, use "ollama rm <name>". Quit Ollama first.' }
+    @{ Name = 'LM Studio'; Category = 'Editors and AI'; Level = 'Check first'; Path = '%USERPROFILE%\.lmstudio\models'; Sub = @('*\*'); Each = $true; Note = 'Download it again in LM Studio. Models you added yourself exist only here.' }
+)
+# ==============================================================================
+# CleanEngine.ps1 - the scan and the cleanup itself
+# Both script blocks run in a background runspace, so they must be self-contained.
+# Everything they need comes in $Job: TypeCode, Progress and the values listed below.
+# ==============================================================================
+
+$CleanScanScript = {
+    # $Job also has: Rules, ProjectFolders, MinAgeDays
+    param([hashtable]$Job)
+    $ErrorActionPreference = 'Stop'
+    if (-not ('WinsoftClean1.Disk' -as [type])) { Add-Type -Language CSharp -TypeDefinition $Job.TypeCode }
+    [Threading.Thread]::CurrentThread.Priority = 'BelowNormal'
+    $progress = $Job.Progress
+    if ($null -eq $progress) { $progress = $Job.Progress = New-Object WinsoftClean1.CleanProgress }
+    $minBytes = 1MB
+    $items  = New-Object System.Collections.Generic.List[object]
+    $notes  = New-Object System.Collections.Generic.List[string]
+
+    function New-Item2 {
+        param([string]$Name, [string]$Detail, [string]$Category, [string]$Action, [string]$Argument, [string[]]$Paths,
+              [string]$Level, [string]$Note, [long]$Size, [bool]$SizeKnown = $true, [datetime]$LastUsed = [datetime]::MinValue, [bool]$Suggested)
+        $i = New-Object WinsoftClean1.CleanItem
+        $i.Name = $Name; $i.Detail = $Detail; $i.Category = $Category; $i.Action = $Action; $i.Argument = $Argument; $i.Paths = $Paths
+        $i.Level = $Level; $i.Note = $Note; $i.SizeKnown = $SizeKnown; $i.Size = $Size; $i.LastUsed = $LastUsed
+        $i.Suggested = $Suggested; $i.IsSelected = $Suggested
+        $items.Add($i)
+    }
+
+    # --- 1. Caches from the rules
+    foreach ($rule in $Job.Rules) {
+        if ($progress.Cancel) { break }
+        $progress.Text = $rule.Name
+        try {
+            $base = [Environment]::ExpandEnvironmentVariables($rule.Path)
+            $envValue = if ($rule.Env) { [Environment]::GetEnvironmentVariable($rule.Env) } else { $null }
+            if ($envValue) {
+                # GOPATH may list several folders; Go downloads into the first one
+                $base = ($envValue -split ';')[0].Trim('"')
+                if ($rule.EnvSub) { $base = Join-Path $base $rule.EnvSub }
+            }
+            if (-not [IO.Path]::IsPathRooted($base) -or -not [WinsoftClean1.Disk]::IsDirectory($base)) { continue }
+            $escaped = [Management.Automation.WildcardPattern]::Escape($base)
+            if ($envValue -and $rule.Proof -and -not @($rule.Proof | Where-Object { Test-Path -Path (Join-Path $escaped $_) }).Count) { continue }
+
+            $paths = if ($rule.Sub) {
+                @(foreach ($s in $rule.Sub) { Get-Item -Path (Join-Path $escaped $s) -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer } | ForEach-Object { $_.FullName } })
+            } else { @($base) }
+            if ($paths.Count -eq 0) { continue }
+
+            # A list, because the output of an "if" or "foreach" would unroll arrays of one path
+            $sets = New-Object System.Collections.Generic.List[string[]]
+            if ($rule.Each) { foreach ($p in $paths) { $sets.Add([string[]]@($p)) } } else { $sets.Add([string[]]$paths) }
+            foreach ($set in $sets) {
+                $bytes = [long]0; $newest = [datetime]::MinValue
+                foreach ($p in $set) {
+                    $info = [WinsoftClean1.Disk]::Measure($p, $progress)
+                    $bytes += $info.Bytes
+                    if ($info.Newest -gt $newest) { $newest = $info.Newest }
+                }
+                if ($bytes -lt $minBytes) { continue }
+                $name = $rule.Name
+                if ($rule.Each) {
+                    $leaf = $set[0].Substring($base.TrimEnd('\').Length + 1) -replace '^hub\\(models|datasets|spaces)--', '' -replace '--', '/' -replace '\\', '/'
+                    $name = "$name`: $leaf"
+                }
+                # One row per folder is removed whole; otherwise the folders stay and only get emptied
+                New-Item2 -Name $name -Detail $(if ($rule.Each) { $set[0] } else { $base }) -Category $rule.Category `
+                    -Action $(if ($rule.Each) { 'folder' } else { 'contents' }) -Paths $set -Level $rule.Level -Note $rule.Note `
+                    -Size $bytes -LastUsed $newest -Suggested ($rule.Level -eq 'Automatic')
+            }
+        }
+        catch { $notes.Add("$($rule.Name): $($_.Exception.Message)") }
+    }
+
+    # pnpm: projects can link into the store, so only pnpm itself may clean it
+    try {
+        $pnpm = Get-Command pnpm.exe, pnpm.cmd -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($pnpm -and -not $progress.Cancel) {
+            $progress.Text = 'pnpm store'
+            $r = [WinsoftClean1.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $pnpm.Name, 'store', 'path'), 20000)
+            $store = ($r.Out -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
+            if ($r.Code -eq 0 -and $store -and [WinsoftClean1.Disk]::IsDirectory($store.Trim())) {
+                $info = [WinsoftClean1.Disk]::Measure($store.Trim(), $progress)
+                if ($info.Bytes -ge $minBytes) {
+                    New-Item2 -Name 'pnpm store (unused packages)' -Detail $store.Trim() -Category 'Package caches' -Action 'pnpm' -Argument $pnpm.Name -Level 'Automatic' `
+                        -Note 'Runs "pnpm store prune", which removes only packages that no project uses.' -Size $info.Bytes -SizeKnown $false -LastUsed $info.Newest -Suggested $true
+                }
+            }
+        }
+    } catch { $notes.Add("pnpm: $($_.Exception.Message)") }
+
+    # --- 2. Projects
+    $git = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    $walker = New-Object WinsoftClean1.ProjectWalker
+    $seenRoots = @()
+    foreach ($root in @($Job.ProjectFolders | Where-Object { $_ } | Sort-Object Length)) {
+        if ($progress.Cancel) { break }
+        $r = $root.TrimEnd('\') + '\'
+        # A folder inside another chosen folder is already covered
+        if (@($seenRoots | Where-Object { $r.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+        $seenRoots += $r
+        if ([WinsoftClean1.Disk]::IsDirectory($root)) { $walker.Walk($root, $progress) }
+        else { $notes.Add("Project folder not found: $root") }
+    }
+
+    foreach ($group in @($walker.Found | Group-Object -Property Project, Kind)) {
+        if ($progress.Cancel) { break }
+        $first = $group.Group[0]
+        $project = $first.Project
+        $progress.Text = $project
+        $found = @($group.Group)
+        $verified = $true
+        try {
+            if ($first.InGit) {
+                if (-not $git) { $verified = $false }
+                else {
+                    # Drop every folder that holds files tracked by Git, and (for dist, bin...) every
+                    # folder that Git does not ignore. Ask in batches to keep the command line short.
+                    $keepList = @()
+                    for ($i = 0; $i -lt $found.Count; $i += 40) {
+                        $batch = @($found[$i..([Math]::Min($i + 39, $found.Count - 1))])
+                        $rel = [string[]]@($batch | ForEach-Object { $_.Path.Substring($project.TrimEnd('\').Length + 1).Replace('\', '/') })
+                        $gitArgs = @('-C', $project, '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false')
+                        $tracked = [WinsoftClean1.Tool]::Run($git.Source, [string[]]($gitArgs + @('--literal-pathspecs', 'ls-files', '--') + $rel), 60000)
+                        if ($tracked.Code -ne 0) { $verified = $false; $keepList += $batch; continue }
+                        $trackedLines = @($tracked.Out -split "`n" | Where-Object { $_ })
+                        $ignored = @()
+                        if ($first.NeedsGit) {
+                            # check-ignore takes plain paths and refuses --literal-pathspecs
+                            $ig = [WinsoftClean1.Tool]::Run($git.Source, [string[]]($gitArgs + @('check-ignore', '--') + $rel), 60000)
+                            if ($ig.Code -gt 1) { $verified = $false }
+                            $ignored = @($ig.Out -split "`n" | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('/') })
+                        }
+                        for ($j = 0; $j -lt $batch.Count; $j++) {
+                            $prefix = $rel[$j] + '/'
+                            $isTracked = $false
+                            foreach ($t in $trackedLines) { if ($t.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $isTracked = $true; break } }
+                            if ($isTracked) { continue }
+                            if ($first.NeedsGit -and $ignored -notcontains $rel[$j]) { continue }
+                            $keepList += $batch[$j]
+                        }
+                    }
+                    $found = @($keepList)
+                }
+                # Without an answer from Git, generated and hand-made folders look the same
+                if ($first.NeedsGit -and -not $verified) { continue }
+            }
+            if ($found.Count -eq 0) { continue }
+
+            $bytes = [long]0
+            foreach ($a in $found) { $bytes += [WinsoftClean1.Disk]::Measure($a.Path, $progress).Bytes }
+            if ($bytes -lt $minBytes) { continue }
+            $last = [datetime]::MinValue
+            if ($walker.Newest.ContainsKey($project)) { $last = $walker.Newest[$project] }
+
+            $level = 'Automatic'; $note = 'Made again the next time you build or run the project.'
+            switch ($first.Kind) {
+                'node_modules' { $level = 'Reinstall'; $note = 'Run "npm install" (or pnpm, yarn, bun) in the project before you use it again.' }
+                'Python environment' {
+                    $level = 'Reinstall'; $note = 'Create it again with "uv sync" or "pip install" before you use the project. Scheduled scripts that use this environment stop working until then.'
+                    if (@($found | Where-Object { -not $_.HasManifest }).Count) { $level = 'Check first'; $note = 'No requirements file or pyproject.toml next to it, so the list of installed packages exists only here.' }
+                }
+                'Build output' { $level = 'Check first'; $note = 'Git ignores it, so it looks generated. Make sure nothing in it was made by hand or is being served.' }
+                '.NET build (bin, obj)' { $level = 'Check first'; $note = 'Git ignores it. Make sure no program is run from the bin folder.' }
+                'Unfinished cleanup' { $note = 'Left by an earlier cleanup that was interrupted.' }
+            }
+            if (-not $verified) { $level = 'Check first'; $note += ' Git could not confirm that no tracked file is inside.' }
+            $old = ($last -eq [datetime]::MinValue) -or (([datetime]::UtcNow - $last).TotalDays -ge $Job.MinAgeDays)
+            $detail = if ($found.Count -eq 1) { $found[0].Path } else { "$($found.Count) folders in $project" }
+            New-Item2 -Name ("{0}: {1}" -f (Split-Path -Leaf $project), $first.Kind) -Detail $detail -Category 'Projects' -Action 'folder' `
+                -Paths ([string[]]@($found | ForEach-Object { $_.Path })) -Level $level -Note $note -Size $bytes -LastUsed $last -Suggested ($level -eq 'Automatic' -and $old)
+        }
+        catch { $notes.Add("$project`: $($_.Exception.Message)") }
+    }
+
+    # --- 3. Docker. Volumes are never listed: they hold data such as databases.
+    function ConvertFrom-DockerSize {
+        param([string]$Text)
+        if ($Text -notmatch '^\s*([\d.]+)\s*([kKMGT]?)B') { return [long]0 }
+        $unit = @{ '' = 1; 'k' = 1e3; 'M' = 1e6; 'G' = 1e9; 'T' = 1e12 }
+        return [long]([double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) * $unit[$Matches[2]])
+    }
+    try {
+        $docker = Get-Command docker.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($docker -and -not $progress.Cancel) {
+            $progress.Text = 'Docker'
+            # Only the engine on this PC: a context can also point at a server
+            $dockerHost = $env:DOCKER_HOST
+            if (-not $dockerHost) {
+                $ctx = [WinsoftClean1.Tool]::Run($docker.Source, [string[]]@('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'), 15000)
+                $dockerHost = $ctx.Out.Trim()
+            }
+            if ($dockerHost -notlike 'npipe:*') { if ($dockerHost) { $notes.Add("Docker was skipped: it is connected to $dockerHost, not to this PC.") } }
+            else {
+                $df = [WinsoftClean1.Tool]::Run($docker.Source, [string[]]@('-H', $dockerHost, 'system', 'df', '--format', '{{.Type}}|{{.Reclaimable}}'), 60000)
+                if ($df.Code -ne 0) { $notes.Add('Docker is installed but not running. Start Docker Desktop and scan again to include images and build cache.') }
+                else {
+                    $free = @{}
+                    foreach ($l in ($df.Out -split "`n")) { $p = $l -split '\|'; if ($p.Count -eq 2) { $free[$p[0]] = ConvertFrom-DockerSize $p[1] } }
+                    $rows = @(
+                        @('Build Cache', 'Docker build cache', 'builder prune', 'Automatic', 'The next image build is slower.'),
+                        @('Images', 'Docker images without a container', 'image prune', 'Reinstall', 'Images that no container uses. Pull or build them again when needed; images you built yourself and never pushed are lost.'),
+                        @('Containers', 'Stopped Docker containers', 'container prune', 'Check first', 'Files written inside a stopped container are lost. Volumes are kept.')
+                    )
+                    foreach ($row in $rows) {
+                        if ($free[$row[0]] -lt $minBytes) { continue }
+                        New-Item2 -Name $row[1] -Detail "docker $($row[2])" -Category 'Docker and WSL' -Action 'docker' -Argument "$dockerHost|$($row[2])" `
+                            -Level $row[3] -Note $row[4] -Size $free[$row[0]] -Suggested ($row[3] -eq 'Automatic')
+                    }
+                }
+            }
+        }
+    } catch { $notes.Add("Docker: $($_.Exception.Message)") }
+
+    # --- 4. Virtual disks of WSL and Docker: they grow, but never shrink by themselves
+    try {
+        $disks = New-Object System.Collections.Generic.List[object]
+        foreach ($key in @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue)) {
+            $v = Get-ItemProperty -LiteralPath $key.PSPath
+            if (-not $v.DistributionName -or -not $v.BasePath -or $v.DistributionName -like 'docker-desktop*') { continue }
+            $file = if ($v.PSObject.Properties['VhdFileName'] -and $v.VhdFileName) { $v.VhdFileName } else { 'ext4.vhdx' }
+            $disks.Add(@("WSL disk: $($v.DistributionName)", (Join-Path ($v.BasePath -replace '^\\\\\?\\', '') $file), $v.DistributionName))
+        }
+        $dockerRoots = @((Join-Path $env:LOCALAPPDATA 'Docker\wsl'))
+        $store = Join-Path $env:APPDATA 'Docker\settings-store.json'
+        if (Test-Path -LiteralPath $store) {
+            $custom = (Get-Content -LiteralPath $store -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties['CustomWslDistroDir']
+            if ($custom -and $custom.Value) { $dockerRoots += [string]$custom.Value }
+        }
+        foreach ($d in $dockerRoots) {
+            foreach ($f in @('disk\docker_data.vhdx', 'data\ext4.vhdx')) { $disks.Add(@('Docker Desktop disk', (Join-Path $d $f), '')) }
+        }
+        foreach ($d in $disks) {
+            if (-not [IO.File]::Exists($d[1])) { continue }
+            $size = ([IO.FileInfo]$d[1]).Length
+            if ($size -lt 1GB) { continue }
+            if ($d[1] -notmatch '^[\x20-\x7E]+$') { $notes.Add("$($d[0]) cannot be compacted here: its path has characters diskpart may not read ($($d[1]))."); continue }
+            New-Item2 -Name $d[0] -Detail $d[1] -Category 'Docker and WSL' -Action 'vhdx' -Argument $d[2] -Paths @($d[1]) -Level 'Check first' `
+                -Note 'Gives space that Linux no longer uses back to Windows. No files are deleted. Stops WSL and everything running in it, needs an admin prompt, and can take several minutes. Clean inside Linux or Docker first.' `
+                -Size $size -SizeKnown $false
+        }
+    } catch { $notes.Add("WSL: $($_.Exception.Message)") }
+
+    return [PSCustomObject]@{ Items = $items.ToArray(); Notes = $notes.ToArray(); Cancelled = $progress.Cancel }
+}
+
+# Runs elevated. diskpart is the only built-in tool that compacts a virtual disk on every edition.
+$CompactWorkerCode = @'
+param([string]$ListPath)
+$host.UI.RawUI.WindowTitle = 'Compact virtual disks - Winsoft'
+$parsed = Get-Content -LiteralPath $ListPath -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($vhd in @($parsed)) {
+    if ($vhd -notmatch '^[A-Za-z]:\\[^"<>|?*]+\.vhdx$' -or -not (Test-Path -LiteralPath $vhd)) { continue }
+    Write-Host ('Compacting {0} ...' -f $vhd) -ForegroundColor Yellow
+    $s = Join-Path $env:TEMP ('winsoft_diskpart_{0}.txt' -f [guid]::NewGuid().ToString('N'))
+    try {
+        Set-Content -LiteralPath $s -Encoding Ascii -Value @("select vdisk file=`"$vhd`"", 'attach vdisk readonly', 'compact vdisk', 'detach vdisk')
+        & "$env:SystemRoot\System32\diskpart.exe" /s $s | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            # The script stops at the first error, so make sure the disk is not left attached
+            Set-Content -LiteralPath $s -Encoding Ascii -Value @("select vdisk file=`"$vhd`"", 'detach vdisk noerr')
+            & "$env:SystemRoot\System32\diskpart.exe" /s $s | Out-Null
+        }
+    }
+    finally { Remove-Item -LiteralPath $s -Force -ErrorAction SilentlyContinue }
+}
+'@
+
+$CleanRunScript = {
+    # $Job also has: Items, DeleteMode, Hwnd, Keep, System, CompactWorker
+    param([hashtable]$Job)
+    $ErrorActionPreference = 'Stop'
+    $progress = $Job.Progress
+    $report = New-Object System.Collections.Generic.List[object]
+    $total = [long]0
+
+    function Add-Report {
+        param($Item, [string]$Text, [long]$Bytes, [bool]$Ok)
+        $report.Add([PSCustomObject]@{ Item = $Item; Text = $Text; Bytes = $Bytes; Ok = $Ok })
+    }
+
+    foreach ($item in @($Job.Items | Where-Object { $_.Action -ne 'vhdx' })) {
+        if ($progress.Cancel) { break }
+        $progress.Text = $item.Name
+        try {
+            if ($item.Action -eq 'docker' -or $item.Action -eq 'pnpm') {
+                if ($item.Action -eq 'docker') {
+                    $dockerHost, $verb = $item.Argument -split '\|'
+                    $toolArgs = @('-H', $dockerHost) + ($verb -split ' ') + @('--force')
+                    if ($verb -ne 'container prune') { $toolArgs += '--all' }
+                    $r = [WinsoftClean1.Tool]::Run((Get-Command docker.exe).Source, [string[]]$toolArgs, 1800000)
+                }
+                else { $r = [WinsoftClean1.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $item.Argument, 'store', 'prune'), 1800000) }
+                if ($r.Code -eq 0) {
+                    $freed = if ($item.SizeKnown) { $item.Size } else { [long]0 }
+                    $total += $freed
+                    Add-Report $item 'Cleaned' $freed $true
+                }
+                else { Add-Report $item $(if ($r.TimedOut) { 'Stopped after 30 minutes' } else { "Failed (exit $($r.Code))" }) 0 $false }
+                continue
+            }
+
+            $recycle = ($Job.DeleteMode -eq 'recycle') -or ($Job.DeleteMode -eq 'smart' -and $item.Category -eq 'Projects')
+            $bytes = [long]0; $failed = 0; $why = $null
+            foreach ($path in $item.Paths) {
+                if ($progress.Cancel) { break }
+                if (-not [WinsoftClean1.Disk]::Exists($path)) { continue }
+                # Checked again here, right before deleting: the scan may be old by now
+                $unsafe = [WinsoftClean1.Disk]::WhyUnsafe($path, [string[]]$Job.Keep, [string[]]$Job.System)
+                if ($unsafe) { $failed++; if (-not $why) { $why = $unsafe }; continue }
+                $r = if ($item.Action -eq 'contents') { [WinsoftClean1.Disk]::ClearFolder($path, $recycle, $Job.Hwnd, $progress) }
+                     elseif ($recycle) { [WinsoftClean1.Disk]::RecycleFolder($path, $Job.Hwnd, $progress) }
+                     else { [WinsoftClean1.Disk]::DeleteFolder($path) }
+                $bytes += $r.Bytes; $failed += $r.Failed
+                if (-not $why) { $why = $r.Error }
+            }
+            $total += $bytes
+            $done = if ($recycle) { 'In Recycle Bin' } else { 'Cleaned' }
+            if ($failed -eq 0) { Add-Report $item $(if ($progress.Cancel) { 'Stopped' } else { $done }) $bytes $true }
+            elseif ($bytes -gt 0) { Add-Report $item "Partly cleaned, $failed skipped. $why" $bytes $false }
+            else { Add-Report $item "Not cleaned. $why" 0 $false }
+        }
+        catch { Add-Report $item "Failed: $($_.Exception.Message)" 0 $false }
+    }
+
+    # Virtual disks last, so space freed inside them above can be given back too
+    $vhds = @($Job.Items | Where-Object { $_.Action -eq 'vhdx' })
+    if ($vhds.Count -gt 0 -and -not $progress.Cancel) {
+        $listFile = $null; $workerFile = $null
+        try {
+            $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+            foreach ($v in $vhds) {
+                if (-not $v.Argument) { continue }
+                # Tell the disk which blocks are free; without this, compacting finds little
+                $progress.Text = "$($v.Name): marking free space"
+                $null = [WinsoftClean1.Tool]::Run($wsl, [string[]]@('-d', $v.Argument, '-u', 'root', '--', 'fstrim', '-a'), 300000)
+            }
+            $progress.Text = 'Stopping WSL'
+            $null = [WinsoftClean1.Tool]::Run($wsl, [string[]]@('--shutdown'), 60000)
+            Start-Sleep -Seconds 8     # WSL lets go of its disks a few seconds after the shutdown
+            $id = [guid]::NewGuid().ToString('N')
+            $listFile = Join-Path $env:TEMP "winsoft_vhd_$id.json"
+            $workerFile = Join-Path $env:TEMP "winsoft_vhd_$id.ps1"
+            ConvertTo-Json -InputObject @($vhds | ForEach-Object { $_.Paths[0] }) | Set-Content -LiteralPath $listFile -Encoding UTF8
+            Set-Content -LiteralPath $workerFile -Value $Job.CompactWorker -Encoding UTF8
+            $before = @{}
+            foreach ($v in $vhds) { $before[$v.Paths[0]] = ([IO.FileInfo]$v.Paths[0]).Length }
+            $progress.Text = 'Compacting virtual disks (see the administrator window)'
+            Start-Process powershell.exe -Verb RunAs -Wait -ErrorAction Stop -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$workerFile`"", '-ListPath', "`"$listFile`"")
+            foreach ($v in $vhds) {
+                $freed = $before[$v.Paths[0]] - ([IO.FileInfo]$v.Paths[0]).Length
+                if ($freed -gt 0) { $total += $freed; Add-Report $v 'Compacted' $freed $true }
+                else { Add-Report $v 'No space to give back, or the disk was in use' 0 $false }
+            }
+        }
+        catch { foreach ($v in $vhds) { Add-Report $v "Not compacted: $($_.Exception.Message)" 0 $false } }
+        finally { foreach ($f in @($listFile, $workerFile)) { if ($f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } }
+    }
+    return [PSCustomObject]@{ Report = $report.ToArray(); Bytes = $total; Cancelled = $progress.Cancel }
+}
+# ==============================================================================
+# GroupPolicy.ps1 - back up and restore Local Group Policy with Microsoft's LGPO.exe
+# Backups use the same layout as LGPO-Tool.bat: GPO_yyyyMMdd_HHmmss\{GUID}\ plus info.txt,
+# so the two tools can read each other's folders.
+# ==============================================================================
+
+$LgpoDownloadUrl  = 'https://download.microsoft.com/download/8/5/C/85C25433-A1B0-4FFA-9429-7E023E7DA8D8/LGPO.zip'
+$LgpoDownloadPage = 'https://www.microsoft.com/en-us/download/details.aspx?id=55319'
+$LgpoDefaultPath  = Join-Path $env:LOCALAPPDATA 'Winsoft\LGPO\LGPO.exe'
+
+function Test-LgpoFile {
+    # True only for a file with a valid Microsoft signature, because it is run as administrator
+    [OutputType([bool])]
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(^|, )O=Microsoft Corporation(,|$)')
+}
+
+function Get-PolicyBackups {
+    <#
+    .SYNOPSIS
+    List the policy backups in a folder, newest first.
+
+    .OUTPUTS
+    Objects with Name, Folder, GpoFolder, Date, DateText, Description, Computer, Contents and IsComplete.
+    #>
+    param([string]$Folder)
+    if ([string]::IsNullOrWhiteSpace($Folder) -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return }
+    foreach ($dir in @(Get-ChildItem -LiteralPath $Folder -Directory -Filter 'GPO_*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+        $date = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($dir.Name.Substring(4), 'yyyyMMdd_HHmmss', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$date)) { $date = $dir.CreationTime }
+        $gpo = Get-ChildItem -LiteralPath $dir.FullName -Directory -Filter '{*}' -ErrorAction SilentlyContinue | Select-Object -First 1
+
+        $description = ''; $computer = ''
+        $infoFile = Join-Path $dir.FullName 'info.txt'
+        if (Test-Path -LiteralPath $infoFile) {
+            $info = @(Get-Content -LiteralPath $infoFile -Encoding UTF8 -ErrorAction SilentlyContinue)
+            if ($info.Count -gt 0) { $description = [string]$info[0] }
+            $line = $info | Where-Object { $_ -match '^Computer\s*:\s*(.+)$' } | Select-Object -First 1
+            if ($line) { $computer = ($line -replace '^Computer\s*:\s*', '').Trim() }
+        }
+        $parts = New-Object System.Collections.Generic.List[string]
+        if ($gpo) {
+            $sys = Join-Path $gpo.FullName 'DomainSysvol\GPO'
+            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\registry.pol')) { $parts.Add('Computer') }
+            if (Test-Path -LiteralPath (Join-Path $sys 'User\registry.pol')) { $parts.Add('User') }
+            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\microsoft\windows nt\SecEdit\GptTmpl.inf')) { $parts.Add('Security') }
+            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\microsoft\windows nt\Audit\audit.csv')) { $parts.Add('Audit') }
+        }
+        [PSCustomObject]@{
+            Name        = $dir.Name
+            Folder      = $dir.FullName
+            GpoFolder   = $(if ($gpo) { $gpo.FullName } else { '' })
+            Date        = $date
+            DateText    = $date.ToString('yyyy-MM-dd HH:mm')
+            Description = $description
+            Computer    = $computer
+            Contents    = $(if (-not $gpo) { 'Incomplete' } elseif ($parts.Count) { $parts -join ', ' } else { 'No settings' })
+            IsComplete  = [bool]$gpo
+        }
+    }
+}
+
+# Runs elevated. All values come from a JSON file, so nothing is pasted into code.
+# Job: Action (backup, restore), Lgpo, Folder, Description, GpoFolder, Exact, ResultPath
+$PolicyWorkerCode = @'
+param([string]$JobPath)
+$ErrorActionPreference = 'Stop'
+$host.UI.RawUI.WindowTitle = 'Local Group Policy - Winsoft'
+$job = Get-Content -LiteralPath $JobPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$utf8 = New-Object System.Text.UTF8Encoding $false
+
+function Invoke-Lgpo {
+    # Run LGPO.exe, show and log its output, return the exit code
+    param([string[]]$LgpoArgs, [string]$Log)
+    $ErrorActionPreference = 'Continue'    # LGPO writes its banner to stderr
+    $global:LASTEXITCODE = -1
+    $out = @(& $job.Lgpo @LgpoArgs 2>&1 | ForEach-Object { Write-Host "    $_"; "$_" })
+    $code = $LASTEXITCODE
+    if ($Log) { [IO.File]::AppendAllText($Log, ($out -join "`r`n") + "`r`n", $utf8) }
+    return $code
+}
+
+function Backup-Policy {
+    param([string]$Description)
+    $name = 'GPO_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
+    $dest = Join-Path $job.Folder $name
+    if (Test-Path -LiteralPath $dest) { throw "The folder $dest already exists." }
+    $null = New-Item -ItemType Directory -Path $dest -Force
+    $clean = ($Description -replace '["\r\n]', ' ').Trim().TrimEnd('\')
+    if (-not $clean) { $clean = "Backup $name" }
+    Write-Host "Backing up to $dest" -ForegroundColor Yellow
+    $code = Invoke-Lgpo -LgpoArgs @('/b', $dest, '/n', $clean) -Log (Join-Path $dest 'lgpo_backup.log')
+    if ($code -ne 0) { throw "LGPO backup failed with exit code $code. See lgpo_backup.log in $dest" }
+    if (-not (Get-ChildItem -LiteralPath $dest -Directory -Filter '{*}')) { throw "LGPO made no backup folder in $dest" }
+    $info = @($clean, "Computer : $env:COMPUTERNAME", "User     : $env:USERDOMAIN\$env:USERNAME", "Date     : $($name.Substring(4))", [Environment]::OSVersion.VersionString)
+    [IO.File]::WriteAllText((Join-Path $dest 'info.txt'), ($info -join "`r`n") + "`r`n", $utf8)
+    return $dest
+}
+
+$result = @{ Ok = $false; Message = ''; Backup = '' }
+try {
+    $sig = Get-AuthenticodeSignature -LiteralPath $job.Lgpo
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw 'LGPO.exe has no valid Microsoft signature.' }
+
+    if ($job.Action -eq 'backup') {
+        $result.Backup = Backup-Policy -Description $job.Description
+        $result.Message = 'Backup saved.'
+    }
+    else {
+        if (-not (Test-Path -LiteralPath $job.GpoFolder -PathType Container)) { throw "Backup not found: $($job.GpoFolder)" }
+        # Always keep a way back. If this backup fails, nothing is changed.
+        $result.Backup = Backup-Policy -Description ('Before restoring ' + $job.Description)
+
+        # LGPO only adds and overwrites. To get back to the state of the backup, the current
+        # Administrative Templates settings have to be moved out of the way first.
+        $moved = @()
+        try {
+            if ($job.Exact) {
+                foreach ($side in 'Machine', 'User') {
+                    $pol = Join-Path $env:SystemRoot "System32\GroupPolicy\$side\registry.pol"
+                    if (Test-Path -LiteralPath $pol) {
+                        $aside = Join-Path $result.Backup "replaced_$side.pol"
+                        Move-Item -LiteralPath $pol -Destination $aside
+                        $moved += , @($pol, $aside)
+                    }
+                }
+            }
+            Write-Host "Restoring $($job.GpoFolder)" -ForegroundColor Yellow
+            $code = Invoke-Lgpo -LgpoArgs @('/g', $job.GpoFolder) -Log (Join-Path $result.Backup 'lgpo_restore.log')
+            if ($code -ne 0) { throw "LGPO restore failed with exit code $code." }
+        }
+        catch {
+            foreach ($m in $moved) { Copy-Item -LiteralPath $m[1] -Destination $m[0] -Force }
+            throw
+        }
+        Write-Host 'Refreshing policy' -ForegroundColor Yellow
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = 0
+        & "$env:SystemRoot\System32\gpupdate.exe" /force | Out-Host
+        $result.Message = if ($LASTEXITCODE -eq 0) { 'Policy restored.' } else { "Policy restored, but gpupdate ended with code $LASTEXITCODE." }
+    }
+    $result.Ok = $true
+}
+catch { $result.Message = $_.Exception.Message; Write-Host $_.Exception.Message -ForegroundColor Red }
+[IO.File]::WriteAllText($job.ResultPath, (ConvertTo-Json -InputObject $result), $utf8)
+'@
+
+$LgpoDownloadScript = {
+    # $Job: Url, Target. Returns nothing; throws when the download or the signature is wrong.
+    param([hashtable]$Job)
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    $temp = Join-Path $env:TEMP ('winsoft_lgpo_' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $temp
+    try {
+        $zip = Join-Path $temp 'LGPO.zip'
+        Invoke-WebRequest -Uri $Job.Url -OutFile $zip -UseBasicParsing
+        Expand-Archive -LiteralPath $zip -DestinationPath $temp -Force
+        $exe = Get-ChildItem -LiteralPath $temp -Recurse -Filter 'LGPO.exe' | Select-Object -First 1
+        if (-not $exe) { throw 'LGPO.exe is not in the downloaded file.' }
+        $sig = Get-AuthenticodeSignature -LiteralPath $exe.FullName
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw 'The downloaded LGPO.exe has no valid Microsoft signature.' }
+        $dir = Split-Path -Parent $Job.Target
+        if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+        Copy-Item -LiteralPath $exe.FullName -Destination $Job.Target -Force
+    }
+    finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
 # ==============================================================================
 # BUILT-IN CATALOG
 # ==============================================================================
@@ -4478,18 +5676,79 @@ if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 # ==============================================================================
-# ViewModel.ps1 - row objects for the DataGrid
+# ViewModel.ps1 - row objects for the DataGrid, and the state of each group header
 # AppItem raises PropertyChanged, so the grid updates by itself.
 # The class name carries the version: a PowerShell session cannot reload a changed type.
 # ==============================================================================
 
-if (-not ('BatchInstallerV21.AppItem' -as [type])) {
+if (-not ('BatchInstallerV22.AppItem' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 
-namespace BatchInstallerV21
+namespace BatchInstallerV22
 {
+    // Header state of one group in the app list. There is one object per group name, and
+    // every AppItem of that group points to it, so the header can bind to Items[0].GroupState
+    // and the open/closed state survives the view refresh that rebuilds the group headers.
+    public class AppGroup : INotifyPropertyChanged
+    {
+        private static readonly Dictionary<string, AppGroup> All = new Dictionary<string, AppGroup>(StringComparer.OrdinalIgnoreCase);
+
+        public static AppGroup For(string name)
+        {
+            string key = name ?? "";
+            AppGroup g;
+            if (!All.TryGetValue(key, out g)) { g = new AppGroup(key); All[key] = g; }
+            return g;
+        }
+
+        public static void SetAllExpanded(bool expanded)
+        {
+            foreach (AppGroup g in All.Values) { g.IsExpanded = expanded; }
+        }
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        private void Raise(string propertyName)
+        {
+            PropertyChangedEventHandler handler = PropertyChanged;
+            if (handler != null) { handler(this, new PropertyChangedEventArgs(propertyName)); }
+        }
+
+        private AppGroup(string name) { Name = name; }
+
+        public string Name { get; private set; }
+
+        private bool _isExpanded = true;
+        public bool IsExpanded
+        {
+            get { return _isExpanded; }
+            set { if (_isExpanded != value) { _isExpanded = value; Raise("IsExpanded"); } }
+        }
+
+        private int _tickedCount;
+        public int TickedCount { get { return _tickedCount; } }
+        public string TickedText { get { return _tickedCount > 0 ? _tickedCount + " ticked" : ""; } }
+
+        // Bound two-way to the header box. A click stores the toggled value here, then
+        // SetCounts puts back the real state (true = all shown ticked, null = some).
+        private bool? _tickState = false;
+        public bool? TickState
+        {
+            get { return _tickState; }
+            set { _tickState = value; }
+        }
+
+        public void SetCounts(int shown, int ticked)
+        {
+            bool? state = ticked <= 0 ? (bool?)false : (ticked >= shown ? (bool?)true : null);
+            if (_tickedCount != ticked) { _tickedCount = ticked; Raise("TickedCount"); Raise("TickedText"); }
+            if (_tickState != state) { _tickState = state; Raise("TickState"); }
+        }
+    }
+
     public class AppItem : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler PropertyChanged;
@@ -4504,7 +5763,13 @@ namespace BatchInstallerV21
         public string Name { get; set; }
         public string Manager { get; set; }
         public string Source { get; set; }
-        public string Group { get; set; }
+        private string _group = "";
+        public string Group
+        {
+            get { return _group; }
+            set { _group = value ?? ""; GroupState = AppGroup.For(_group); }
+        }
+        public AppGroup GroupState { get; private set; }
         public string PinVersion { get; set; }
         public bool IsPaid { get; set; }
         public string Note { get; set; }
@@ -4643,7 +5908,7 @@ function New-AppViewModel {
     }
     if ([string]::IsNullOrWhiteSpace($Name)) { $Name = $Id }
 
-    $item = New-Object BatchInstallerV21.AppItem
+    $item = New-Object BatchInstallerV22.AppItem
     $item.Id         = $Id
     $item.Name       = $Name
     $item.Manager    = $Manager.ToLowerInvariant()
@@ -4682,7 +5947,7 @@ $CatalogLookup = @{}
 foreach ($entry in $Catalog.Apps) { $CatalogLookup[$entry.Id.ToLowerInvariant()] = $entry }
 
 # --- Rows ---------------------------------------------------------------------
-$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV21.AppItem]'
+$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV22.AppItem]'
 foreach ($entry in $Catalog.Apps) {
     $Apps.Add((New-AppViewModel -Id $entry.Id -Name $entry.Name -Manager $entry.Manager -Source $entry.Source `
         -Group $entry.Group -Tags $entry.Tags -IsPaid $entry.IsPaid -Note $entry.Note -PinVersion $entry.PinVersion -Lookup $CatalogLookup))
@@ -4696,7 +5961,7 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
 [xml]$XAML = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="$ScriptName v$ScriptVersion" Height="800" Width="1260" MinHeight="560" MinWidth="980"
+        Title="$ScriptName v$ScriptVersion" Height="800" Width="1280" MinHeight="600" MinWidth="1060"
         WindowStartupLocation="CenterScreen" Background="#F3F4F6" FontFamily="Segoe UI" FontSize="13"
         TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
     <Window.Resources>
@@ -4746,6 +6011,60 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
             <Setter Property="Margin" Value="0,0,8,0"/>
         </Style>
 
+        <!-- Small text button, used in the App column header -->
+        <Style x:Key="BtnLink" TargetType="Button">
+            <Setter Property="Foreground" Value="#2563EB"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="4" Padding="6,1">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#DBEAFE"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#2563EB"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.8"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Group header in the app list: the whole bar opens or closes the group -->
+        <Style x:Key="GroupToggle" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="4" Padding="0,0,10,0">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path x:Name="Arrow" Data="M 0,0 L 5,4.5 L 0,9 Z" Fill="#6B7280" Width="5" Height="9" Margin="2,0,12,0"
+                                      VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                    <Path.RenderTransform><RotateTransform Angle="0"/></Path.RenderTransform>
+                                </Path>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Arrow" Property="RenderTransform">
+                                    <Setter.Value><RotateTransform Angle="90"/></Setter.Value>
+                                </Setter>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Arrow" Property="Fill" Value="#111827"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#2563EB"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style TargetType="ComboBox">
             <Setter Property="Height" Value="34"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -4789,11 +6108,156 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                 <DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Background" Value="#EFF6FF"/></DataTrigger>
             </Style.Triggers>
         </Style>
-    </Window.Resources>
 
-    <Grid Margin="16,14,16,14">
+        <!-- Sidebar entry: a radio button that looks like a menu row -->
+        <Style x:Key="Nav" TargetType="RadioButton">
+            <Setter Property="GroupName" Value="Nav"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="FontSize" Value="13.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Padding="12,9">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#F3F4F6"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#2563EB"/></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#DBEAFE"/>
+                                <Setter Property="Foreground" Value="#1E40AF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- Category filter on the cleanup page -->
+        <Style x:Key="Tab" TargetType="RadioButton" BasedOn="{StaticResource Nav}">
+            <Setter Property="GroupName" Value="CleanCategory"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" CornerRadius="6" Padding="12,6">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#60A5FA"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#2563EB"/></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#DBEAFE"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#93C5FD"/>
+                                <Setter Property="Foreground" Value="#1E40AF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PageTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="#111827"/>
+        </Style>
+        <Style x:Key="PageHint" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="#6B7280"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#111827"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="BorderBrush" Value="#E5E7EB"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="16,14"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="212"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- ================= Sidebar ================= -->
+        <Border Grid.Column="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="0,0,1,0" Padding="12,16,12,12">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="12,0,0,16">
+                    <TextBlock Text="Winsoft" FontSize="20" FontWeight="Bold" Foreground="#111827"/>
+                    <TextBlock Text="v$ScriptVersion" FontSize="11.5" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="8,0,0,3"/>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <RadioButton x:Name="NavApps"     Style="{StaticResource Nav}" Content="Install apps" IsChecked="True"/>
+                    <RadioButton x:Name="NavClean"    Style="{StaticResource Nav}" Content="Free up space"/>
+                    <RadioButton x:Name="NavPolicy"   Style="{StaticResource Nav}" Content="Group Policy"/>
+                    <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" Content="Settings"/>
+                </StackPanel>
+                <Button x:Name="BtnAbout" DockPanel.Dock="Bottom" Style="{StaticResource BtnSmall}" Content="About" Height="28"/>
+                <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,14">
+                    <TextBlock Text="Package managers" FontSize="12" FontWeight="SemiBold" Foreground="#6B7280" Margin="0,0,0,8"
+                               ToolTip="Chocolatey and Scoop are only needed for apps from those sources. Installing an app also sets them up when needed."/>
+                    <Grid Margin="0,0,0,7" MinHeight="24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="DotWinget" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="winget" FontSize="12.5" FontWeight="SemiBold" Foreground="#111827"/>
+                            <TextBlock x:Name="TxtWingetState" Text="Checking..." Foreground="#6B7280" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <Button x:Name="BtnSetupWinget" Grid.Column="2" Style="{StaticResource BtnSmall}" Content="Install" Height="24" Visibility="Collapsed"
+                                ToolTip="Install winget (App Installer) for this user"/>
+                    </Grid>
+                    <Grid Margin="0,0,0,7" MinHeight="24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="DotChoco" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Chocolatey" FontSize="12.5" FontWeight="SemiBold" Foreground="#111827"/>
+                            <TextBlock x:Name="TxtChocoState" Text="Checking..." Foreground="#6B7280" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <Button x:Name="BtnSetupChoco" Grid.Column="2" Style="{StaticResource BtnSmall}" Content="Install" Height="24" Visibility="Collapsed"
+                                ToolTip="Install Chocolatey with its official installer (needs an admin prompt)"/>
+                    </Grid>
+                    <Grid Margin="0,0,0,0" MinHeight="24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="DotScoop" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Scoop" FontSize="12.5" FontWeight="SemiBold" Foreground="#111827"/>
+                            <TextBlock x:Name="TxtScoopState" Text="Checking..." Foreground="#6B7280" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <Button x:Name="BtnSetupScoop" Grid.Column="2" Style="{StaticResource BtnSmall}" Content="Install" Height="24" Visibility="Collapsed"
+                                ToolTip="Install Scoop for the current user with its official installer"/>
+                    </Grid>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- ================= Page 1: Install apps ================= -->
+        <Grid x:Name="PageApps" Grid.Column="1" Margin="18,16,18,14">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -4801,125 +6265,108 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 0. Header -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="$ScriptName" FontSize="21" FontWeight="Bold" Foreground="#111827"/>
-                    <Border Background="#DBEAFE" CornerRadius="10" Padding="8,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="v$ScriptVersion" FontSize="11" FontWeight="Bold" Foreground="#1D4ED8"/>
-                    </Border>
-                </StackPanel>
-                <TextBlock Text="Tick the apps you want, then press Install. The Status column shows what is already on this PC."
-                           FontSize="12.5" Foreground="#6B7280" Margin="0,3,0,0"/>
+            <StackPanel>
+                <TextBlock Text="Install apps" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="Tick the apps you want, then press Install. The Status column shows what is already on this PC." Style="{StaticResource PageHint}"/>
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                 <Button x:Name="BtnRefreshInstalled" Style="{StaticResource Btn}" Content="Refresh status" Margin="0,0,8,0"
                         ToolTip="Check again which apps are installed"/>
-                <Button x:Name="BtnImport" Style="{StaticResource Btn}" Content="Import list..." Margin="0,0,8,0"
+                <Button x:Name="BtnImport" Style="{StaticResource Btn}" Content="Import list..."
                         ToolTip="Load a UniGetUI export (.json) and tick its apps"/>
-                <Button x:Name="BtnAbout" Style="{StaticResource Btn}" Content="About"/>
             </StackPanel>
         </Grid>
 
-        <!-- 1. Package managers -->
-        <Border Grid.Row="1" Background="White" CornerRadius="8" Padding="12,8" BorderBrush="#E5E7EB" BorderThickness="1" Margin="0,0,0,10">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="Package managers" FontSize="12" FontWeight="Bold" Foreground="#374151" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Border CornerRadius="14" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" Padding="10,3" Margin="0,0,8,0">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse x:Name="DotWinget" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                            <TextBlock Text="winget" FontWeight="SemiBold" Foreground="#111827" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="TxtWingetState" Text="Checking..." Foreground="#6B7280" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                            <Button x:Name="BtnSetupWinget" Style="{StaticResource BtnSmall}" Content="Install" Height="22" Margin="8,0,0,0" Visibility="Collapsed"
-                                    ToolTip="Install winget (App Installer) for this user"/>
-                        </StackPanel>
-                    </Border>
-                    <Border CornerRadius="14" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" Padding="10,3" Margin="0,0,8,0">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse x:Name="DotChoco" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                            <TextBlock Text="Chocolatey" FontWeight="SemiBold" Foreground="#111827" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="TxtChocoState" Text="Checking..." Foreground="#6B7280" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                            <Button x:Name="BtnSetupChoco" Style="{StaticResource BtnSmall}" Content="Install" Height="22" Margin="8,0,0,0" Visibility="Collapsed"
-                                    ToolTip="Install Chocolatey with its official installer (needs an admin prompt)"/>
-                        </StackPanel>
-                    </Border>
-                    <Border CornerRadius="14" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" Padding="10,3">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse x:Name="DotScoop" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                            <TextBlock Text="Scoop" FontWeight="SemiBold" Foreground="#111827" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="TxtScoopState" Text="Checking..." Foreground="#6B7280" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                            <Button x:Name="BtnSetupScoop" Style="{StaticResource BtnSmall}" Content="Install" Height="22" Margin="8,0,0,0" Visibility="Collapsed"
-                                    ToolTip="Install Scoop for the current user with its official installer"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-                <TextBlock Grid.Column="2" Text="Chocolatey and Scoop are only needed for apps from those sources. Install also sets them up when needed."
-                           FontSize="11.5" Foreground="#9CA3AF" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
-            </Grid>
-        </Border>
-
-        <!-- 2. Search and filters -->
-        <Border Grid.Row="2" Background="White" CornerRadius="8" Padding="10" BorderBrush="#E5E7EB" BorderThickness="1" Margin="0,0,0,10">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="200"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <Grid Grid.Column="0">
+        <!-- Search and filters -->
+        <Border Grid.Row="1" Background="White" CornerRadius="8" Padding="10" BorderBrush="#E5E7EB" BorderThickness="1" Margin="0,0,0,10">
+            <StackPanel>
+                <Grid>
                     <TextBox x:Name="TxtSearch" Height="34" Padding="8,0" VerticalContentAlignment="Center" BorderBrush="#D1D5DB"
                              ToolTip="Search by name, package ID, group or tag (Ctrl+F). Esc clears."/>
-                    <TextBlock x:Name="TxtSearchHint" Text="Search apps by name, ID, group or tag   (Ctrl+F)" Foreground="#9CA3AF"
+                    <TextBlock x:Name="TxtSearchHint" Text="Search apps by name, ID, group or tag   (Ctrl+F)" Foreground="#6B7280"
                                VerticalAlignment="Center" Margin="11,0,0,0" IsHitTestVisible="False"/>
                 </Grid>
-                <ComboBox x:Name="CmbGroup"  Grid.Column="1" Width="190" Margin="8,0,0,0" ToolTip="Show one group"/>
-                <ComboBox x:Name="CmbTag"    Grid.Column="2" Width="140" Margin="8,0,0,0" ToolTip="Show one tag"/>
-                <ComboBox x:Name="CmbStatus" Grid.Column="3" Width="130" Margin="8,0,0,0" ToolTip="Show installed or not installed apps"/>
-                <ComboBox x:Name="CmbSource" Grid.Column="4" Width="140" Margin="8,0,0,0" ToolTip="Show apps from one package manager"/>
-                <CheckBox x:Name="ChkSelectedOnly" Grid.Column="5" Content="Ticked only" VerticalAlignment="Center" Margin="12,0,0,0"
-                          Foreground="#374151" ToolTip="Show only the apps you have ticked"/>
-                <Button x:Name="BtnReset" Grid.Column="6" Style="{StaticResource Btn}" Content="Clear filters" Margin="12,0,0,0"/>
-            </Grid>
+                <DockPanel Margin="0,8,0,0" LastChildFill="False">
+                    <ComboBox x:Name="CmbGroup"  Width="200" Margin="0,0,8,0" ToolTip="Show one group"/>
+                    <ComboBox x:Name="CmbTag"    Width="140" Margin="0,0,8,0" ToolTip="Show one tag"/>
+                    <ComboBox x:Name="CmbStatus" Width="130" Margin="0,0,8,0" ToolTip="Show installed or not installed apps"/>
+                    <ComboBox x:Name="CmbSource" Width="140" Margin="0,0,12,0" ToolTip="Show apps from one package manager"/>
+                    <CheckBox x:Name="ChkSelectedOnly" Content="Ticked only" VerticalAlignment="Center"
+                              Foreground="#374151" ToolTip="Show only the apps you have ticked"/>
+                    <Button x:Name="BtnReset" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Clear filters"/>
+                </DockPanel>
+            </StackPanel>
         </Border>
 
-        <!-- 3. Presets (buttons are created from the catalog) -->
-        <Border Grid.Row="3" Background="#EFF6FF" CornerRadius="8" Padding="12,7" BorderBrush="#BFDBFE" BorderThickness="1" Margin="0,0,0,10">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="Presets" FontSize="12" FontWeight="Bold" Foreground="#1E40AF" VerticalAlignment="Center" Margin="0,0,12,0"
-                           ToolTip="A preset replaces the current ticks with its own list of apps"/>
-                <WrapPanel x:Name="PresetPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"/>
-                <CheckBox x:Name="ChkSkipInstalledPreset" Grid.Column="2" Content="Skip apps already installed" IsChecked="True"
-                          VerticalAlignment="Center" FontSize="12" Foreground="#1E3A8A" FontWeight="SemiBold"/>
-            </Grid>
-        </Border>
+        <!-- Presets (buttons are created from the catalog) -->
+        <Grid Grid.Row="2" Margin="2,0,2,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Presets" FontSize="12.5" FontWeight="SemiBold" Foreground="#374151" VerticalAlignment="Center" Margin="0,0,12,0"
+                       ToolTip="A preset replaces the current ticks with its own list of apps"/>
+            <WrapPanel x:Name="PresetPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ChkSkipInstalledPreset" Grid.Column="2" Content="Skip apps already installed" IsChecked="True"
+                      VerticalAlignment="Center" FontSize="12.5" Foreground="#374151"/>
+        </Grid>
 
-        <!-- 4. App list -->
-        <Border Grid.Row="4" Background="White" CornerRadius="8" BorderBrush="#E5E7EB" BorderThickness="1" ClipToBounds="True">
+        <!-- App list -->
+        <Border Grid.Row="3" Background="White" CornerRadius="8" BorderBrush="#E5E7EB" BorderThickness="1" ClipToBounds="True">
             <Grid>
                 <DataGrid x:Name="GridApps" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                           CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F3F4F6"
                           RowHeight="46" Background="White" BorderThickness="0" SelectionMode="Single" SelectionUnit="FullRow"
-                          EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" IsReadOnly="False">
+                          EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" IsReadOnly="False"
+                          VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel">
+                    <!-- One collapsible header per catalog group. The header binds to Items[0].GroupState,
+                         the AppGroup object all apps of the group share (71-ViewModel.ps1). -->
+                    <DataGrid.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.Panel>
+                                <ItemsPanelTemplate><DataGridRowsPresenter/></ItemsPanelTemplate>
+                            </GroupStyle.Panel>
+                            <GroupStyle.ContainerStyle>
+                                <Style TargetType="GroupItem">
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="GroupItem">
+                                                <StackPanel>
+                                                    <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="0,0,0,1" Height="38">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="46"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <CheckBox IsChecked="{Binding Items[0].GroupState.TickState, Mode=TwoWay}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                      ToolTip="Tick or untick every app shown in this group"/>
+                                                            <ToggleButton Grid.Column="1" Style="{StaticResource GroupToggle}"
+                                                                          IsChecked="{Binding Items[0].GroupState.IsExpanded, Mode=TwoWay}"
+                                                                          ToolTip="Show or hide the apps in this group">
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#111827"/>
+                                                                    <TextBlock Text="{Binding ItemCount, StringFormat='({0})'}" Foreground="#6B7280" Margin="6,0,0,0"/>
+                                                                    <TextBlock Text="{Binding Items[0].GroupState.TickedText}" Foreground="#1D4ED8" FontSize="12" FontWeight="SemiBold"
+                                                                               VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                                                </StackPanel>
+                                                            </ToggleButton>
+                                                        </Grid>
+                                                    </Border>
+                                                    <ItemsPresenter Visibility="{Binding Items[0].GroupState.IsExpanded, Converter={StaticResource BoolToVis}}"/>
+                                                </StackPanel>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </GroupStyle.ContainerStyle>
+                        </GroupStyle>
+                    </DataGrid.GroupStyle>
                     <DataGrid.Columns>
                         <DataGridTemplateColumn Width="46" CanUserSort="False" CanUserResize="False">
                             <DataGridTemplateColumn.Header>
@@ -4932,7 +6379,14 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTemplateColumn Header="App" Width="*" MinWidth="260" SortMemberPath="Name" IsReadOnly="True">
+                        <DataGridTemplateColumn Width="*" MinWidth="220" SortMemberPath="Name" IsReadOnly="True">
+                            <DataGridTemplateColumn.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="App" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                                    <Button x:Name="BtnExpandGroups" Style="{StaticResource BtnLink}" Content="Expand all" ToolTip="Open every group"/>
+                                    <Button x:Name="BtnCollapseGroups" Style="{StaticResource BtnLink}" Content="Collapse all" Margin="2,0,0,0" ToolTip="Close every group"/>
+                                </StackPanel>
+                            </DataGridTemplateColumn.Header>
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <StackPanel VerticalAlignment="Center" ToolTip="{Binding Note}">
@@ -4952,7 +6406,7 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTemplateColumn Header="Status" Width="130" SortMemberPath="InstallStatus" IsReadOnly="True">
+                        <DataGridTemplateColumn Header="Status" Width="122" SortMemberPath="InstallStatus" IsReadOnly="True">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <Border Background="{Binding StatusBackground}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -4964,10 +6418,9 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="Installed version" Binding="{Binding InstalledVersion}" Width="125" IsReadOnly="True" Foreground="#4B5563"/>
-                        <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="185" IsReadOnly="True" Foreground="#374151"/>
-                        <DataGridTextColumn Header="Tags" Binding="{Binding TagsDisplay}" Width="180" IsReadOnly="True" Foreground="#6B7280"/>
-                        <DataGridTextColumn Header="Source" Binding="{Binding ManagerLabel}" Width="115" IsReadOnly="True" Foreground="#374151"/>
+                        <DataGridTextColumn Header="Installed version" Binding="{Binding InstalledVersion}" Width="118" IsReadOnly="True" Foreground="#4B5563"/>
+                        <DataGridTextColumn Header="Tags" Binding="{Binding TagsDisplay}" Width="130" IsReadOnly="True" Foreground="#6B7280"/>
+                        <DataGridTextColumn Header="Source" Binding="{Binding ManagerLabel}" Width="126" IsReadOnly="True" Foreground="#374151"/>
                     </DataGrid.Columns>
                 </DataGrid>
                 <StackPanel x:Name="PanelEmpty" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False">
@@ -4977,14 +6430,13 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
             </Grid>
         </Border>
 
-        <!-- 5. Footer -->
-        <Grid Grid.Row="5" Margin="0,12,0,0">
+        <!-- Footer -->
+        <Grid Grid.Row="4" Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-
             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="BtnSelectVisible" Style="{StaticResource Btn}" Content="Tick all shown" Margin="0,0,8,0"
                         ToolTip="Tick every app in the list as it is filtered now"/>
@@ -5006,6 +6458,252 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                 <Button x:Name="BtnInstall" Style="{StaticResource BtnPrimary}" Content="Install 0 apps" Height="38" Padding="22,0" FontSize="14"/>
             </StackPanel>
         </Grid>
+        </Grid>
+
+        <!-- ================= Page 2: Free up space ================= -->
+        <Grid x:Name="PageClean" Grid.Column="1" Margin="18,16,18,14" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Free up space" Style="{StaticResource PageTitle}"/>
+                    <TextBlock x:Name="TxtDrives" Style="{StaticResource PageHint}"/>
+                </StackPanel>
+                <Button x:Name="BtnCleanScan" Grid.Column="1" Style="{StaticResource BtnPrimary}" Content="Scan this PC" VerticalAlignment="Center" Margin="12,0,0,0"/>
+            </Grid>
+            <WrapPanel x:Name="CleanTabs" Grid.Row="1" Margin="0,0,0,10" Visibility="Collapsed">
+                <RadioButton x:Name="TabAll"      Style="{StaticResource Tab}" Tag="" Content="All" IsChecked="True"/>
+                <RadioButton x:Name="TabPackages" Style="{StaticResource Tab}" Tag="Package caches" Content="Package caches"/>
+                <RadioButton x:Name="TabProjects" Style="{StaticResource Tab}" Tag="Projects" Content="Projects"/>
+                <RadioButton x:Name="TabDocker"   Style="{StaticResource Tab}" Tag="Docker and WSL" Content="Docker and WSL"/>
+                <RadioButton x:Name="TabEditors"  Style="{StaticResource Tab}" Tag="Editors and AI" Content="Editors and AI"/>
+            </WrapPanel>
+            <Border Grid.Row="2" Background="White" CornerRadius="8" BorderBrush="#E5E7EB" BorderThickness="1" ClipToBounds="True">
+                <Grid>
+                    <DataGrid x:Name="GridClean" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" Visibility="Collapsed"
+                              CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F3F4F6"
+                              RowHeight="50" Background="White" BorderThickness="0" SelectionMode="Single" SelectionUnit="FullRow"
+                              EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" IsReadOnly="False">
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Width="46" CanUserSort="False" CanUserResize="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="False"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Item" Width="*" MinWidth="260" SortMemberPath="Name" IsReadOnly="True">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel VerticalAlignment="Center" ToolTip="{Binding Detail}">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#111827" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="#6B7280" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="112" IsReadOnly="True" Foreground="#111827" FontWeight="SemiBold"/>
+                            <DataGridTextColumn Header="Last used" Binding="{Binding LastUsedText}" SortMemberPath="LastUsed" Width="112" IsReadOnly="True" Foreground="#4B5563"/>
+                            <DataGridTemplateColumn Header="How it comes back" Width="330" SortMemberPath="Level" IsReadOnly="True">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Grid ToolTip="{Binding Note}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Background="{Binding LevelBackground}" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Level}" Foreground="{Binding LevelColor}" FontSize="12" FontWeight="SemiBold"/>
+                                            </Border>
+                                            <Grid Grid.Column="1" Margin="8,0,4,0">
+                                                <TextBlock Text="{Binding Note}" FontSize="11.5" Foreground="#6B7280" TextWrapping="Wrap" MaxHeight="34"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Grid>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel x:Name="PanelCleanEmpty" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
+                        <TextBlock x:Name="TxtCleanEmptyTitle" Text="Find what your dev tools left behind" FontSize="15" FontWeight="SemiBold" Foreground="#374151" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="TxtCleanEmptyText" FontSize="12.5" Foreground="#6B7280" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,0"
+                                   Text="The scan looks at package caches, project folders, Docker, WSL and editor caches. It only reads. You choose what to clean afterwards."/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <Grid Grid.Row="3" Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnCleanSuggested" Style="{StaticResource Btn}" Content="Tick suggested" Margin="0,0,8,0" IsEnabled="False"
+                            ToolTip="Tick only what comes back by itself. In projects, only those you have not changed for a while (see Settings)."/>
+                    <Button x:Name="BtnCleanNone" Style="{StaticResource Btn}" Content="Untick all" IsEnabled="False"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0">
+                    <TextBlock x:Name="TxtCleanStatus" FontSize="13" FontWeight="SemiBold" Foreground="#374151" Text="Not scanned yet" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtCleanHint" FontSize="11.5" Foreground="#6B7280" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                </StackPanel>
+                <Button x:Name="BtnClean" Grid.Column="2" Style="{StaticResource BtnPrimary}" Content="Clean" Height="38" Padding="22,0" FontSize="14" IsEnabled="False"/>
+            </Grid>
+        </Grid>
+
+        <!-- ================= Page 3: Group Policy ================= -->
+        <Grid x:Name="PagePolicy" Grid.Column="1" Margin="18,16,18,14" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                <TextBlock Text="Group Policy" Style="{StaticResource PageTitle}"/>
+                <TextBlock Style="{StaticResource PageHint}"
+                           Text="Back up and restore Local Group Policy: Administrative Templates, security options and audit policy. Not included: registry changes made outside Group Policy, and policies set for single users."/>
+            </StackPanel>
+            <Border x:Name="CardLgpo" Grid.Row="1" Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="LGPO.exe is needed first" Style="{StaticResource CardTitle}"/>
+                        <TextBlock x:Name="TxtLgpo" Style="{StaticResource PageHint}" Text="Microsoft's tool for Local Group Policy. Winsoft checks its Microsoft signature before using it."/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button x:Name="BtnLgpoBrowse" Style="{StaticResource Btn}" Content="I have it..." Margin="0,0,8,0" ToolTip="Choose LGPO.exe on this PC"/>
+                        <Button x:Name="BtnLgpoDownload" Style="{StaticResource BtnPrimary}" Content="Download from Microsoft"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <Border Grid.Row="2" Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Description" VerticalAlignment="Center" Foreground="#374151" Margin="0,0,10,0"/>
+                    <TextBox x:Name="TxtPolicyDescription" Grid.Column="1" Height="34" Padding="8,0" VerticalContentAlignment="Center" BorderBrush="#D1D5DB" MaxLength="120"
+                             ToolTip="Optional, for example: before changing privacy policies"/>
+                    <Button x:Name="BtnPolicyBackup" Grid.Column="2" Style="{StaticResource BtnPrimary}" Content="Back up now" Margin="10,0,0,0"/>
+                </Grid>
+            </Border>
+            <Border Grid.Row="3" Background="White" CornerRadius="8" BorderBrush="#E5E7EB" BorderThickness="1" ClipToBounds="True">
+                <Grid>
+                    <DataGrid x:Name="GridPolicy" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True"
+                              CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F3F4F6"
+                              RowHeight="42" Background="White" BorderThickness="0" SelectionMode="Single" SelectionUnit="FullRow">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Setter Property="Background" Value="White"/>
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F9FAFB"/></Trigger>
+                                    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#DBEAFE"/></Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Date" Binding="{Binding DateText}" Width="150" Foreground="#111827" FontWeight="SemiBold"/>
+                            <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="*" Foreground="#374151"/>
+                            <DataGridTextColumn Header="Computer" Binding="{Binding Computer}" Width="150" Foreground="#4B5563"/>
+                            <DataGridTextColumn Header="Contains" Binding="{Binding Contents}" Width="220" Foreground="#4B5563"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock x:Name="TxtPolicyEmpty" Text="No backups in this folder yet." FontSize="14" FontWeight="SemiBold" Foreground="#374151"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                </Grid>
+            </Border>
+            <Grid Grid.Row="4" Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="BtnPolicyFolder" Style="{StaticResource Btn}" Content="Open folder" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TxtPolicyStatus" Grid.Column="1" FontSize="12.5" Foreground="#4B5563" VerticalAlignment="Center" Margin="16,0" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="ChkPolicyExact" Content="Also remove policies added since" IsChecked="True" VerticalAlignment="Center" Margin="0,0,14,0" Foreground="#374151"
+                              ToolTip="On: Administrative Templates end up exactly as in the backup. Off: the backup is added on top of the current policy, and newer policies stay."/>
+                    <Button x:Name="BtnPolicyRestore" Style="{StaticResource BtnPrimary}" Content="Restore..." Height="38" Padding="22,0" FontSize="14" IsEnabled="False"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- ================= Page 4: Settings ================= -->
+        <ScrollViewer x:Name="PageSettings" Grid.Column="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+            <StackPanel Margin="18,16,18,14" MaxWidth="760" HorizontalAlignment="Left">
+                <TextBlock Text="Settings" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="Changes are saved right away." Style="{StaticResource PageHint}" Margin="0,3,0,12"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="How to delete" Style="{StaticResource CardTitle}"/>
+                        <RadioButton x:Name="RadSmart" GroupName="DeleteMode" Tag="smart" Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Delete caches for good, move project folders to the Recycle Bin (recommended)" Foreground="#111827"/>
+                                <TextBlock Text="Caches free space at once. Project folders can still be restored; their space comes back when you empty the Recycle Bin." Style="{StaticResource PageHint}"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="RadRecycle" GroupName="DeleteMode" Tag="recycle" Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Move everything to the Recycle Bin" Foreground="#111827"/>
+                                <TextBlock Text="Safest, but no space is freed until you empty the Recycle Bin. Slower for large caches." Style="{StaticResource PageHint}"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="RadPermanent" GroupName="DeleteMode" Tag="permanent" Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Delete everything for good" Foreground="#111827"/>
+                                <TextBlock Text="Frees all space at once. Nothing can be restored." Style="{StaticResource PageHint}"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <TextBlock Text="Loose files inside a cache folder, Docker and pnpm never use the Recycle Bin." Style="{StaticResource PageHint}" Margin="0,10,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Project folders to scan" Style="{StaticResource CardTitle}"/>
+                        <ListBox x:Name="LstProjects" Height="116" Margin="0,10,0,8" BorderBrush="#D1D5DB"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="BtnProjectAdd" Style="{StaticResource Btn}" Content="Add folder..." Margin="0,0,8,0"/>
+                            <Button x:Name="BtnProjectRemove" Style="{StaticResource Btn}" Content="Remove from list" IsEnabled="False"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                            <TextBlock Text="Suggest cleaning a project after" VerticalAlignment="Center" Foreground="#111827"/>
+                            <ComboBox x:Name="CmbMinAge" Width="110" Margin="10,0,10,0"/>
+                            <TextBlock Text="without changes" VerticalAlignment="Center" Foreground="#111827"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Group Policy backups" Style="{StaticResource CardTitle}"/>
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="TxtPolicyFolder" Height="34" Padding="8,0" VerticalContentAlignment="Center" IsReadOnly="True" BorderBrush="#D1D5DB" Background="#F9FAFB"/>
+                            <Button x:Name="BtnPolicyFolderChange" Grid.Column="1" Style="{StaticResource Btn}" Content="Change..." Margin="8,0,0,0"/>
+                        </Grid>
+                        <TextBlock Text="Folders made by LGPO-Tool.bat (GPO_...) are listed too." Style="{StaticResource PageHint}" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
     </Grid>
 </Window>
 "@
@@ -5013,38 +6711,11 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
 $Reader = (New-Object System.Xml.XmlNodeReader $XAML)
 $Window = [Windows.Markup.XamlReader]::Load($Reader)
 
-$TxtSearch              = $Window.FindName("TxtSearch")
-$TxtSearchHint          = $Window.FindName("TxtSearchHint")
-$CmbGroup               = $Window.FindName("CmbGroup")
-$CmbTag                 = $Window.FindName("CmbTag")
-$CmbStatus              = $Window.FindName("CmbStatus")
-$CmbSource              = $Window.FindName("CmbSource")
-$ChkSelectedOnly        = $Window.FindName("ChkSelectedOnly")
-$BtnReset               = $Window.FindName("BtnReset")
-$GridApps               = $Window.FindName("GridApps")
-$PanelEmpty             = $Window.FindName("PanelEmpty")
-$ChkHeaderSelect        = $Window.FindName("ChkHeaderSelect")
-$BtnSelectVisible       = $Window.FindName("BtnSelectVisible")
-$BtnDeselectAll         = $Window.FindName("BtnDeselectAll")
-$TxtStatus              = $Window.FindName("TxtStatus")
-$TxtSelectionHint       = $Window.FindName("TxtSelectionHint")
-$BtnRefreshInstalled    = $Window.FindName("BtnRefreshInstalled")
-$BtnImport              = $Window.FindName("BtnImport")
-$BtnAbout               = $Window.FindName("BtnAbout")
-$BtnExport              = $Window.FindName("BtnExport")
-$BtnInstall             = $Window.FindName("BtnInstall")
-$PresetPanel            = $Window.FindName("PresetPanel")
-$ChkSkipInstalledPreset = $Window.FindName("ChkSkipInstalledPreset")
-$ChkRunAsAdmin          = $Window.FindName("ChkRunAsAdmin")
-$DotWinget              = $Window.FindName("DotWinget")
-$DotChoco               = $Window.FindName("DotChoco")
-$DotScoop               = $Window.FindName("DotScoop")
-$TxtWingetState         = $Window.FindName("TxtWingetState")
-$TxtChocoState          = $Window.FindName("TxtChocoState")
-$TxtScoopState          = $Window.FindName("TxtScoopState")
-$BtnSetupWinget         = $Window.FindName("BtnSetupWinget")
-$BtnSetupChoco          = $Window.FindName("BtnSetupChoco")
-$BtnSetupScoop          = $Window.FindName("BtnSetupScoop")
+# Every x:Name in MainWindow.xaml becomes a variable with the same name
+$XAML.SelectNodes("//@*[local-name()='Name' and namespace-uri()='http://schemas.microsoft.com/winfx/2006/xaml']") | ForEach-Object {
+    $element = $Window.FindName($_.Value)
+    if ($element) { Set-Variable -Name $_.Value -Value $element }
+}
 
 # Fit small screens (for example 1366 x 768 laptops)
 $workArea = [System.Windows.SystemParameters]::WorkArea
@@ -5083,7 +6754,37 @@ function Refresh-FilterDropdowns {
     $CmbSource.SelectedItem = if ($sources -contains $prevSource) { $prevSource } else { "All sources" }
 }
 
+function Set-AppSort {
+    <#
+    .SYNOPSIS
+    Sort the app list inside its groups. The groups themselves always stay in A-Z order.
+
+    .PARAMETER Property
+    AppItem property to sort by, for example Name or InstallStatus.
+
+    .PARAMETER Direction
+    Ascending or Descending.
+    #>
+    param(
+        [string]$Property = 'Name',
+        [System.ComponentModel.ListSortDirection]$Direction = [System.ComponentModel.ListSortDirection]::Ascending
+    )
+    $ascending = [System.ComponentModel.ListSortDirection]::Ascending
+    $deferral = $CollectionView.DeferRefresh()
+    try {
+        $CollectionView.SortDescriptions.Clear()
+        $CollectionView.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription 'Group', $ascending))
+        $CollectionView.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription $Property, $Direction))
+        if ($Property -ne 'Name') { $CollectionView.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription 'Name', $ascending)) }
+    }
+    finally { $deferral.Dispose() }
+}
+
+# The list is grouped by catalog group; every group starts open
 $CollectionView = [System.Windows.Data.CollectionViewSource]::GetDefaultView($Apps)
+$CollectionView.GroupDescriptions.Add((New-Object System.Windows.Data.PropertyGroupDescription 'Group'))
+Set-AppSort
+[BatchInstallerV22.AppGroup]::SetAllExpanded($true)
 $GridApps.ItemsSource = $CollectionView
 
 # Shared state for event handlers (no $Script: scope, which is the global scope under iex).
@@ -5120,6 +6821,14 @@ function Update-Status {
     if ($paidCount -gt 0)  { $hintParts.Add("$paidCount app(s) need a license") }
     $TxtSelectionHint.Text = if ($hintParts.Count -gt 0) { ($hintParts -join '  |  ') }
                              else { "Tip: double-click a row or press Space to tick it. Ctrl+F jumps to search." }
+
+    # Group headers: how many of the shown apps are ticked, and the state of their tick box
+    foreach ($viewGroup in @($CollectionView.Groups)) {
+        if ($null -eq $viewGroup -or $viewGroup.ItemCount -eq 0) { continue }
+        $groupTicked = 0
+        foreach ($groupApp in $viewGroup.Items) { if ($groupApp.IsSelected) { $groupTicked++ } }
+        $viewGroup.Items[0].GroupState.SetCounts($viewGroup.ItemCount, $groupTicked)
+    }
 
     # Keep the header checkbox in sync: all, none, or some of the visible rows
     if (-not $ChkHeaderSelect) { return }
@@ -5203,7 +6912,7 @@ function Start-ManagerSetup {
 
     switch ($Which) {
         'winget' {
-            $question = "Install winget (App Installer) for $env:USERNAME?`n`nA PowerShell window downloads it from Microsoft and installs it."
+            $question = "Install winget (App Installer) for ${env:USERNAME}?`n`nA PowerShell window downloads it from Microsoft and installs it."
             $code = "$BootstrapWingetCode`r`n`$ok = Ensure-WingetInstalled"
             $elevate = $false
         }
@@ -5213,7 +6922,7 @@ function Start-ManagerSetup {
             $elevate = -not $IsElevated
         }
         'scoop' {
-            $question = "Install Scoop for $env:USERNAME?`n`nA PowerShell window runs Scoop's official installer from get.scoop.sh. If this user's PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires."
+            $question = "Install Scoop for ${env:USERNAME}?`n`nA PowerShell window runs Scoop's official installer from get.scoop.sh. If this user's PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires."
             if ($IsElevated) {
                 $question += "`n`nThis window runs as administrator, so Scoop is installed with -RunAsAdmin into the profile of the account that approved it. Scoop recommends a normal (not elevated) window instead."
             }
@@ -5481,6 +7190,38 @@ $BtnDeselectAll.Add_Click({
 $GridApps.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::CheckedEvent, [System.Windows.RoutedEventHandler]{ Update-Status })
 $GridApps.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::UncheckedEvent, [System.Windows.RoutedEventHandler]{ Update-Status })
 
+# Group header tick box: ticks every shown app of the group, or unticks them when all are ticked
+$GridApps.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{
+    param($sender, $e)
+    $box = $e.OriginalSource
+    if (-not ($box -is [System.Windows.Controls.CheckBox])) { return }
+    $viewGroup = $box.DataContext
+    if (-not ($viewGroup -is [System.Windows.Data.CollectionViewGroup])) { return }
+    $groupItems = @($viewGroup.Items)
+    $tickGroup = @($groupItems | Where-Object { -not $_.IsSelected }).Count -gt 0
+    foreach ($groupApp in $groupItems) { $groupApp.IsSelected = $tickGroup }
+    if ($ChkSelectedOnly.IsChecked) { $CollectionView.Refresh() }
+    Update-Status
+    $e.Handled = $true
+})
+
+if ($BtnExpandGroups) { $BtnExpandGroups.Add_Click({ [BatchInstallerV22.AppGroup]::SetAllExpanded($true) }) }
+if ($BtnCollapseGroups) { $BtnCollapseGroups.Add_Click({ [BatchInstallerV22.AppGroup]::SetAllExpanded($false) }) }
+
+# Column sort: sort inside each group and keep the groups in A-Z order
+$GridApps.Add_Sorting({
+    param($sender, $e)
+    $e.Handled = $true
+    $sortColumn = $e.Column
+    if ([string]::IsNullOrEmpty($sortColumn.SortMemberPath)) { return }
+    $newDirection = if ($sortColumn.SortDirection -eq [System.ComponentModel.ListSortDirection]::Ascending) {
+        [System.ComponentModel.ListSortDirection]::Descending
+    } else { [System.ComponentModel.ListSortDirection]::Ascending }
+    foreach ($otherColumn in $GridApps.Columns) { if ($otherColumn -ne $sortColumn) { $otherColumn.SortDirection = $null } }
+    Set-AppSort -Property $sortColumn.SortMemberPath -Direction $newDirection
+    $sortColumn.SortDirection = $newDirection
+})
+
 # Double-click a row (not the header or the checkbox) to tick it
 $GridApps.Add_MouseDoubleClick({
     param($sender, $e)
@@ -5494,7 +7235,11 @@ $GridApps.Add_MouseDoubleClick({
 # Space ticks the current row
 $GridApps.Add_PreviewKeyDown({
     param($sender, $e)
-    if ($e.Key -eq [System.Windows.Input.Key]::Space) { Switch-CurrentRow; $e.Handled = $true }
+    # Only on rows: Space on a group header opens, closes or ticks the group as usual
+    if ($e.Key -ne [System.Windows.Input.Key]::Space) { return }
+    if (-not (Get-VisualAncestor -Start $e.OriginalSource -Type ([System.Windows.Controls.DataGridRow]))) { return }
+    Switch-CurrentRow
+    $e.Handled = $true
 })
 
 # Ctrl+F jumps to the search box
@@ -5502,6 +7247,7 @@ $Window.Add_PreviewKeyDown({
     param($sender, $e)
     $ctrl = ([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0
     if ($ctrl -and $e.Key -eq [System.Windows.Input.Key]::F) {
+        $NavApps.IsChecked = $true
         $TxtSearch.Focus() | Out-Null
         $TxtSearch.SelectAll()
         $e.Handled = $true
@@ -5546,6 +7292,8 @@ What it does:
 - Installs winget, Chocolatey and Scoop when you press their Install button,
   or by itself when a ticked app needs them
 - Presets and the app list come from catalog.json
+- Frees space taken by package caches, project folders, Docker, WSL and editors
+- Backs up and restores Local Group Policy with Microsoft's LGPO.exe
 - Imports UniGetUI lists and exports .json lists or standalone .ps1 install scripts
 
 Keyboard: Ctrl+F search, Esc clear search, Space or double-click to tick a row.
@@ -5663,7 +7411,7 @@ $BtnInstall.Add_Click({
     $chocoTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Chocolatey' }).Count
     $scoopTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Scoop' }).Count
 
-    $confirmText = "Install $($selectedApps.Count) app(s) in a new PowerShell window, $mode?"
+    $confirmText = "Install $($selectedApps.Count) app(s) in a new PowerShell window, ${mode}?"
     if ($chocoTicked -gt 0) {
         $confirmText += "`n`n- $chocoTicked app(s) use Chocolatey. They install together in one administrator window"
         if (-not (Test-ChocoAvailable)) { $confirmText += ", after Chocolatey itself is installed" }
@@ -5693,6 +7441,488 @@ $BtnInstall.Add_Click({
     }
 })
 
+# ==============================================================================
+# SHELL - sidebar pages and background jobs
+# ==============================================================================
+
+$Settings = Read-WinsoftSettings
+
+function Update-Settings {
+    # Save the settings; a read-only profile must not stop the app
+    try { Save-WinsoftSettings -Settings $Settings }
+    catch { Show-Message -Text "The settings could not be saved:`n$($_.Exception.Message)" -Title "Settings" -Icon Warning | Out-Null }
+}
+
+function Show-Page {
+    param([ValidateSet('Apps', 'Clean', 'Policy', 'Settings')][string]$Page)
+    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Policy', $PagePolicy), @('Settings', $PageSettings))) {
+        $p[1].Visibility = if ($p[0] -eq $Page) { 'Visible' } else { 'Collapsed' }
+    }
+    if ($Page -eq 'Clean') { Update-CleanStatus }
+    if ($Page -eq 'Policy') { Update-PolicyPage }
+}
+
+$NavApps.Add_Checked({ Show-Page 'Apps' })
+$NavClean.Add_Checked({ Show-Page 'Clean' })
+$NavPolicy.Add_Checked({ Show-Page 'Policy' })
+$NavSettings.Add_Checked({ Show-Page 'Settings' })
+
+function Start-BackgroundJob {
+    <#
+    .SYNOPSIS
+    Run a script block in a background runspace and call back on the UI thread.
+
+    .PARAMETER Script
+    Self-contained script block with one parameter, the $Job hashtable.
+
+    .PARAMETER OnTick
+    Called about four times a second while the job runs.
+
+    .PARAMETER OnDone
+    Called once with the job's output and an error text ('' when it worked).
+    #>
+    param([scriptblock]$Script, [hashtable]$Job, [scriptblock]$OnTick, [scriptblock]$OnDone)
+
+    $rs = [runspacefactory]::CreateRunspace()
+    $rs.ApartmentState = 'STA'     # the shell's Recycle Bin call needs it
+    $rs.ThreadOptions  = 'ReuseThread'
+    $rs.Open()
+    $worker = [PowerShell]::Create()
+    $worker.Runspace = $rs
+    [void]$worker.AddScript($Script.ToString()).AddArgument($Job)
+
+    $jobTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $jobTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+    # Everything the handler needs travels in Tag, so several jobs can run side by side
+    $jobTimer.Tag = @{ Worker = $worker; Async = $worker.BeginInvoke(); OnTick = $OnTick; OnDone = $OnDone }
+    $jobTimer.Add_Tick({
+        $t = $this.Tag
+        if (-not $t.Async.IsCompleted) { if ($t.OnTick) { & $t.OnTick }; return }
+        $this.Stop()
+        $jobOutput = $null; $jobError = ''
+        try { $jobOutput = $t.Worker.EndInvoke($t.Async) | Select-Object -Last 1 }
+        catch { $jobError = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message } }
+        finally { $t.Worker.Runspace.Dispose(); $t.Worker.Dispose() }
+        & $t.OnDone $jobOutput $jobError
+    })
+    $jobTimer.Start()
+}
+
+function Select-Folder {
+    # Returns the chosen folder, or $null
+    param([string]$Description, [string]$Start)
+    Add-Type -AssemblyName System.Windows.Forms
+    $folderDialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    $folderDialog.Description = $Description
+    if ($Start -and (Test-Path -LiteralPath $Start)) { $folderDialog.SelectedPath = $Start }
+    try { if ($folderDialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { return $folderDialog.SelectedPath } }
+    finally { $folderDialog.Dispose() }
+    return $null
+}
+# ==============================================================================
+# PAGE: Free up space
+# ==============================================================================
+
+$CleanItems = New-Object System.Collections.ObjectModel.ObservableCollection[object]
+$CleanView  = [System.Windows.Data.CollectionViewSource]::GetDefaultView($CleanItems)
+$GridClean.ItemsSource = $CleanView
+$CleanState = @{ Job = $null; Busy = ''; Category = ''; Scanned = $false }
+
+function Get-ProjectFolders {
+    if ($null -eq $Settings.ProjectFolders) { return Get-DefaultProjectFolders }
+    return $Settings.ProjectFolders
+}
+
+function Format-Bytes {
+    param([long]$Bytes)
+    foreach ($u in @(@(1TB, 'TB'), @(1GB, 'GB'), @(1MB, 'MB'))) {
+        if ($Bytes -ge $u[0]) { return ('{0:N1} {1}' -f ($Bytes / $u[0]), $u[1]) }
+    }
+    return ('{0:N0} KB' -f ($Bytes / 1KB))
+}
+
+function Update-DriveText {
+    $drives = foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ($d.DriveType -eq [IO.DriveType]::Fixed -and $d.IsReady) { "$($d.Name.TrimEnd('\')) $(Format-Bytes $d.AvailableFreeSpace) free of $(Format-Bytes $d.TotalSize)" }
+    }
+    $TxtDrives.Text = $drives -join '     '
+}
+
+function Update-CleanStatus {
+    Update-DriveText
+    $busy = [bool]$CleanState.Busy
+    $BtnCleanScan.IsEnabled = $true
+    $BtnCleanScan.Content = if ($busy) { 'Stop' } elseif ($CleanState.Scanned) { 'Scan again' } else { 'Scan this PC' }
+    # One primary button at a time: Scan before the first scan, Clean after it
+    $BtnCleanScan.Style = $Window.FindResource($(if ($busy -or $CleanState.Scanned) { 'Btn' } else { 'BtnPrimary' }))
+    $GridClean.IsEnabled = -not $busy
+
+    $open   = @($CleanItems | Where-Object { -not $_.HasResult })
+    $ticked = @($open | Where-Object { $_.IsSelected })
+    $known  = [long]0; foreach ($i in $ticked) { if ($i.SizeKnown) { $known += $i.Size } }
+    $sum    = [long]0; foreach ($i in $open) { if ($i.SizeKnown) { $sum += $i.Size } }
+    $extra  = @($ticked | Where-Object { -not $_.SizeKnown }).Count
+
+    $BtnClean.IsEnabled = (-not $busy -and $ticked.Count -gt 0)
+    $BtnClean.Content = if ($ticked.Count -eq 0) { 'Clean' } elseif ($known -gt 0) { "Clean $(Format-Bytes $known)" } else { "Clean $($ticked.Count) item(s)" }
+    $BtnCleanSuggested.IsEnabled = (-not $busy -and $open.Count -gt 0)
+    $BtnCleanNone.IsEnabled = (-not $busy -and $ticked.Count -gt 0)
+
+    $GridClean.Visibility = if ($CleanItems.Count -gt 0) { 'Visible' } else { 'Collapsed' }
+    $PanelCleanEmpty.Visibility = if ($CleanItems.Count -gt 0) { 'Collapsed' } else { 'Visible' }
+    $CleanTabs.Visibility = $GridClean.Visibility
+    foreach ($tab in @($TabAll, $TabPackages, $TabProjects, $TabDocker, $TabEditors)) {
+        $bytes = [long]0; $n = 0
+        foreach ($i in $open) { if (-not $tab.Tag -or $i.Category -eq $tab.Tag) { $n++; if ($i.SizeKnown) { $bytes += $i.Size } } }
+        $label = if ($tab.Tag) { $tab.Tag } else { 'All' }
+        $tab.Content = if ($bytes -gt 0) { "$label  $(Format-Bytes $bytes)" } elseif ($n -gt 0) { "$label  $n" } else { $label }
+    }
+
+    if ($busy) { return }
+    if ($CleanState.Scanned) {
+        $TxtCleanStatus.Text = "Found $(Format-Bytes $sum) in $($open.Count) item(s)  |  $($ticked.Count) ticked"
+        if ($extra -gt 0) { $TxtCleanStatus.Text += "  |  $extra with a size known only afterwards" }
+    }
+    $TxtCleanHint.Text = switch ($Settings.DeleteMode) {
+        'smart'     { 'Caches are deleted for good, project folders go to the Recycle Bin. Change this in Settings.' }
+        'recycle'   { 'Folders go to the Recycle Bin, which has to be emptied to free the space. Change this in Settings.' }
+        'permanent' { 'Everything is deleted for good. Change this in Settings.' }
+    }
+}
+
+function Start-CleanScan {
+    $CleanItems.Clear()
+    $progress = if ('WinsoftClean1.CleanProgress' -as [type]) { New-Object WinsoftClean1.CleanProgress } else { $null }
+    $CleanState.Job = [hashtable]::Synchronized(@{
+        TypeCode = $CleanTypeCode; Progress = $progress; Rules = $CleanRules
+        ProjectFolders = [string[]]@(Get-ProjectFolders); MinAgeDays = $Settings.MinAgeDays
+    })
+    $CleanState.Busy = 'scan'
+    $TxtCleanEmptyTitle.Text = 'Scanning...'
+    $TxtCleanEmptyText.Text = 'This can take a few minutes when there are many projects. Nothing is changed.'
+    $TxtCleanStatus.Text = 'Scanning...'
+    Update-CleanStatus
+
+    Start-BackgroundJob -Script $CleanScanScript -Job $CleanState.Job -OnTick {
+        if ($CleanState.Job.Progress -and $CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = "Scanning: $($CleanState.Job.Progress.Text)" }
+    } -OnDone {
+        param($scanResult, $scanError)
+        $CleanState.Busy = ''
+        $CleanState.Scanned = $true
+        if ($scanError) {
+            $CleanState.Scanned = $false
+            $TxtCleanEmptyTitle.Text = 'The scan did not finish'
+            $TxtCleanEmptyText.Text = $scanError
+            $TxtCleanStatus.Text = 'Not scanned yet'
+            Update-CleanStatus
+            return
+        }
+        foreach ($i in @($scanResult.Items | Sort-Object -Property @{ Expression = 'SizeKnown'; Descending = $true }, @{ Expression = 'Size'; Descending = $true })) { $CleanItems.Add($i) }
+        $TxtCleanEmptyTitle.Text = if ($scanResult.Cancelled) { 'Scan stopped' } else { 'Nothing worth cleaning' }
+        $TxtCleanEmptyText.Text = if ($scanResult.Cancelled) { 'Scan again to see what can be cleaned.' } else { 'No cache or build folder of 1 MB or more was found. Are your project folders listed in Settings?' }
+        Update-CleanStatus
+        if ($scanResult.Notes.Count -gt 0) {
+            $TxtCleanHint.Text = $scanResult.Notes[0] + $(if ($scanResult.Notes.Count -gt 1) { " (+$($scanResult.Notes.Count - 1) more, point here)" })
+            $TxtCleanHint.ToolTip = $scanResult.Notes -join "`n"
+        } else { $TxtCleanHint.ToolTip = $null }
+    }
+}
+
+function Get-ProtectedFolders {
+    # Folders that must survive: no cleaned folder may be one of these or contain one of these
+    $keep = @($env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP, $env:PUBLIC)
+    foreach ($n in 'Desktop', 'MyDocuments', 'MyPictures', 'MyMusic', 'MyVideos') { $keep += [Environment]::GetFolderPath($n) }
+    $keep += Join-Path $env:USERPROFILE 'Downloads'
+    $keep += @(Get-ProjectFolders)
+    return [string[]]@($keep | Where-Object { $_ })
+}
+
+function Start-Clean {
+    $ticked = @($CleanItems | Where-Object { $_.IsSelected -and -not $_.HasResult })
+    if ($ticked.Count -eq 0) { return }
+
+    $hasDisk = @($ticked | Where-Object { $_.Action -eq 'vhdx' }).Count -gt 0
+    if ($hasDisk -and (Get-Process -Name 'Docker Desktop', 'com.docker.backend' -ErrorAction SilentlyContinue)) {
+        Show-Message -Text "Docker Desktop is running, so the virtual disks are in use.`n`nClean the Docker items first, then quit Docker Desktop, scan again and compact the disks." -Title "Quit Docker Desktop First" -Icon Warning | Out-Null
+        return
+    }
+
+    $text = "Clean $($ticked.Count) item(s)?`n`n"
+    $text += (($ticked | Select-Object -First 12 | ForEach-Object { "- $($_.Name)  ($($_.SizeText))" }) -join "`n")
+    if ($ticked.Count -gt 12) { $text += "`n- and $($ticked.Count - 12) more" }
+    $text += "`n`n" + $(switch ($Settings.DeleteMode) {
+        'smart'     { 'Caches are deleted for good. Project folders go to the Recycle Bin.' }
+        'recycle'   { 'Folders go to the Recycle Bin. Docker and pnpm items are deleted for good.' }
+        'permanent' { 'Everything is deleted for good and cannot be restored.' }
+    })
+    $check = @($ticked | Where-Object { $_.Level -eq 'Check first' -and $_.Action -ne 'vhdx' })
+    if ($check.Count -gt 0) { $text += "`n`nMarked `"Check first`", because it may hold something that exists only here:`n" + (($check | Select-Object -First 8 | ForEach-Object { "- $($_.Name)" }) -join "`n") }
+    if ($hasDisk) { $text += "`n`nCompacting a virtual disk stops WSL and everything that runs in it. Save your work there first. Windows asks for admin rights." }
+    $text += "`n`nClose your editors and running projects first. Folders in use are skipped."
+    if ((Show-Message -Text $text -Title "Confirm Cleanup" -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
+
+    $CleanState.Job = [hashtable]::Synchronized(@{
+        Progress = New-Object WinsoftClean1.CleanProgress
+        Items = $ticked; DeleteMode = $Settings.DeleteMode; CompactWorker = $CompactWorkerCode
+        Hwnd = (New-Object System.Windows.Interop.WindowInteropHelper $Window).Handle
+        Keep = Get-ProtectedFolders
+        System = [string[]]@(@($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432) | Where-Object { $_ })
+    })
+    $CleanState.Busy = 'clean'
+    $TxtCleanStatus.Text = 'Cleaning...'
+    $TxtCleanHint.Text = 'Stop finishes the current folder first.'
+    Update-CleanStatus
+
+    Start-BackgroundJob -Script $CleanRunScript -Job $CleanState.Job -OnTick {
+        if ($CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = "Cleaning: $($CleanState.Job.Progress.Text)" }
+    } -OnDone {
+        param($runResult, $runError)
+        $CleanState.Busy = ''
+        if ($runError) {
+            Update-CleanStatus
+            Show-Message -Text "The cleanup stopped:`n$runError" -Title "Cleanup" -Icon Error | Out-Null
+            return
+        }
+        $problems = New-Object System.Collections.Generic.List[string]
+        foreach ($line in $runResult.Report) {
+            if ($line.Ok) { $line.Item.Result = $line.Text; [void]$CleanItems.Remove($line.Item) }
+            else {
+                # Keep the row, unticked, so it can be tried again
+                $problems.Add("- $($line.Item.Name): $($line.Text)")
+                $line.Item.IsSelected = $false
+                if ($line.Item.SizeKnown -and $line.Bytes -gt 0) { $line.Item.Size = [Math]::Max([long]0, $line.Item.Size - $line.Bytes) }
+            }
+        }
+        $CleanView.Refresh()
+        Update-CleanStatus
+        $cleanedCount = @($runResult.Report | Where-Object { $_.Ok }).Count
+        $summary = "Cleaned $cleanedCount item(s), $(Format-Bytes $runResult.Bytes)."
+        if ($runResult.Cancelled) { $summary = "Stopped. $summary" }
+        $TxtCleanStatus.Text = $summary
+        if ($Settings.DeleteMode -ne 'permanent') { $TxtCleanHint.Text = 'Empty the Recycle Bin to free the space of folders that were moved there.' }
+        if ($problems.Count -gt 0) {
+            Show-Message -Text ("$summary`n`nNot everything could be cleaned:`n" + (($problems | Select-Object -First 15) -join "`n")) -Title "Cleanup Finished" -Icon Warning | Out-Null
+        }
+    }
+}
+
+$CleanView.Filter = {
+    param($item)
+    return (-not $CleanState.Category -or $item.Category -eq $CleanState.Category)
+}
+foreach ($tab in @($TabAll, $TabPackages, $TabProjects, $TabDocker, $TabEditors)) {
+    $tab.Add_Checked({ $CleanState.Category = [string]$this.Tag; $CleanView.Refresh() })
+}
+
+$BtnCleanScan.Add_Click({
+    if ($CleanState.Busy) {
+        if ($CleanState.Job.Progress) { $CleanState.Job.Progress.Cancel = $true; $BtnCleanScan.IsEnabled = $false; $BtnCleanScan.Content = 'Stopping...' }
+        return
+    }
+    Start-CleanScan
+})
+$BtnClean.Add_Click({ Start-Clean })
+$BtnCleanSuggested.Add_Click({ foreach ($i in $CleanItems) { $i.IsSelected = $i.Suggested }; Update-CleanStatus })
+$BtnCleanNone.Add_Click({ foreach ($i in $CleanItems) { $i.IsSelected = $false }; Update-CleanStatus })
+$GridClean.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::CheckedEvent, [System.Windows.RoutedEventHandler]{ Update-CleanStatus })
+$GridClean.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::UncheckedEvent, [System.Windows.RoutedEventHandler]{ Update-CleanStatus })
+$GridClean.Add_PreviewKeyDown({
+    param($sender, $e)
+    if ($e.Key -ne [System.Windows.Input.Key]::Space -or $null -eq $GridClean.SelectedItem) { return }
+    $GridClean.SelectedItem.IsSelected = -not $GridClean.SelectedItem.IsSelected
+    Update-CleanStatus
+    $e.Handled = $true
+})
+# Double-click opens the folder in Explorer, to look before cleaning
+$GridClean.Add_MouseDoubleClick({
+    param($sender, $e)
+    if (Get-VisualAncestor -Start $e.OriginalSource -Type ([System.Windows.Controls.Primitives.ToggleButton])) { return }
+    if (-not (Get-VisualAncestor -Start $e.OriginalSource -Type ([System.Windows.Controls.DataGridRow]))) { return }
+    $row = $GridClean.SelectedItem
+    if ($row -and $row.Paths -and (Test-Path -LiteralPath $row.Paths[0])) { Start-Process explorer.exe -ArgumentList "/select,`"$($row.Paths[0])`"" }
+})
+$Window.Add_Closing({
+    param($sender, $e)
+    if ($CleanState.Busy -ne 'clean') { if ($CleanState.Busy -and $CleanState.Job.Progress) { $CleanState.Job.Progress.Cancel = $true }; return }
+    $answer = Show-Message -Text "Cleaning is still running. Stop it and close Winsoft?" -Title "Still Cleaning" -Buttons YesNo -Icon Warning
+    if ($answer -ne [System.Windows.MessageBoxResult]::Yes) { $e.Cancel = $true; return }
+    $CleanState.Job.Progress.Cancel = $true
+})
+# ==============================================================================
+# PAGE: Group Policy
+# ==============================================================================
+
+$PolicyState = @{ Process = $null; JobFile = ''; ResultFile = ''; ScriptFile = ''; Lgpo = $null; Downloading = $false }
+
+function Get-LgpoPath {
+    # Checked once per session, and again when it changes: reading a signature takes a moment
+    if ($null -eq $PolicyState.Lgpo) {
+        $PolicyState.Lgpo = ''
+        foreach ($p in @($Settings.LgpoPath, $LgpoDefaultPath)) { if (Test-LgpoFile $p) { $PolicyState.Lgpo = $p; break } }
+    }
+    return $PolicyState.Lgpo
+}
+
+function Update-PolicyPage {
+    $lgpoPath = Get-LgpoPath
+    $busy = [bool]$PolicyState.Process
+    $CardLgpo.Visibility = if ($lgpoPath) { 'Collapsed' } else { 'Visible' }
+    $selectedName = if ($GridPolicy.SelectedItem) { $GridPolicy.SelectedItem.Name } else { '' }
+    $list = @(Get-PolicyBackups -Folder $Settings.PolicyFolder)
+    $GridPolicy.ItemsSource = $list
+    if ($selectedName) { $GridPolicy.SelectedItem = $list | Where-Object { $_.Name -eq $selectedName } | Select-Object -First 1 }
+    $TxtPolicyEmpty.Visibility = if ($list.Count) { 'Collapsed' } else { 'Visible' }
+    $BtnPolicyBackup.IsEnabled = ([bool]$lgpoPath -and -not $busy)
+    Update-PolicyButtons
+}
+
+function Update-PolicyButtons {
+    $row = $GridPolicy.SelectedItem
+    $BtnPolicyRestore.IsEnabled = ([bool](Get-LgpoPath) -and -not $PolicyState.Process -and $null -ne $row -and $row.IsComplete)
+}
+
+function Start-PolicyWorker {
+    # Runs one backup or restore in an administrator window and shows its result here
+    param([hashtable]$Work)
+    $id = [guid]::NewGuid().ToString('N')
+    $PolicyState.JobFile    = Join-Path $env:TEMP "winsoft_policy_$id.json"
+    $PolicyState.ScriptFile = Join-Path $env:TEMP "winsoft_policy_$id.ps1"
+    $PolicyState.ResultFile = Join-Path $env:TEMP "winsoft_policy_$id.result.json"
+    $Work.Lgpo = Get-LgpoPath
+    $Work.Folder = $Settings.PolicyFolder
+    $Work.ResultPath = $PolicyState.ResultFile
+    try {
+        if (-not (Test-Path -LiteralPath $Settings.PolicyFolder)) { $null = New-Item -ItemType Directory -Path $Settings.PolicyFolder -Force -ErrorAction Stop }
+        ConvertTo-Json -InputObject $Work | Set-Content -LiteralPath $PolicyState.JobFile -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $PolicyState.ScriptFile -Value $PolicyWorkerCode -Encoding UTF8 -ErrorAction Stop
+        $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($PolicyState.ScriptFile)`"", '-JobPath', "`"$($PolicyState.JobFile)`"")
+        $PolicyState.Process = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -PassThru -ErrorAction Stop
+    }
+    catch {
+        $PolicyState.Process = $null
+        Remove-Item -LiteralPath $PolicyState.JobFile, $PolicyState.ScriptFile -Force -ErrorAction SilentlyContinue
+        $TxtPolicyStatus.Text = "Nothing was changed: $($_.Exception.Message)"
+        return
+    }
+    $TxtPolicyStatus.Text = 'Working in the administrator window...'
+    Update-PolicyPage
+
+    $policyTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $policyTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+    $policyTimer.Add_Tick({
+        $exited = $true
+        try { $exited = $PolicyState.Process.HasExited } catch { $exited = Test-Path -LiteralPath $PolicyState.ResultFile }
+        if (-not $exited) { return }
+        $this.Stop()
+        $PolicyState.Process = $null
+        $outcome = $null
+        try { $outcome = Get-Content -LiteralPath $PolicyState.ResultFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch {}
+        Remove-Item -LiteralPath $PolicyState.JobFile, $PolicyState.ScriptFile, $PolicyState.ResultFile -Force -ErrorAction SilentlyContinue
+        if (-not $outcome) { $TxtPolicyStatus.Text = 'The administrator window closed before it finished. Check the newest backup in the list.' }
+        else {
+            $TxtPolicyStatus.Text = $outcome.Message
+            if ($outcome.Ok) { $TxtPolicyDescription.Text = '' }
+            else { Show-Message -Text $outcome.Message -Title "Group Policy" -Icon Error | Out-Null }
+        }
+        Update-PolicyPage
+    })
+    $policyTimer.Start()
+}
+
+$GridPolicy.Add_SelectionChanged({ Update-PolicyButtons })
+
+$BtnPolicyBackup.Add_Click({ Start-PolicyWorker -Work @{ Action = 'backup'; Description = $TxtPolicyDescription.Text } })
+
+$BtnPolicyRestore.Add_Click({
+    $row = $GridPolicy.SelectedItem
+    if (-not $row) { return }
+    $exact = [bool]$ChkPolicyExact.IsChecked
+    $label = if ($row.Description) { "$($row.DateText) - $($row.Description)" } else { $row.DateText }
+    $text = "Restore this backup?`n`n$label`n`nThe current policy is backed up first, so you can go back.`n`n"
+    $text += if ($exact) { 'Administrative Templates settings that are not in the backup are removed.' } else { 'Policies added after the backup stay.' }
+    if ($row.Computer -and $row.Computer -ne $env:COMPUTERNAME) { $text += "`n`nThis backup was made on another computer ($($row.Computer)). Its security options, such as who may sign in, will apply here." }
+    $text += "`n`nSome settings need a sign-out or restart. On a work PC, company policy still wins over local policy."
+    if ((Show-Message -Text $text -Title "Restore Group Policy" -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    Start-PolicyWorker -Work @{ Action = 'restore'; Description = $label; GpoFolder = $row.GpoFolder; Exact = $exact }
+})
+
+$BtnPolicyFolder.Add_Click({
+    if (Test-Path -LiteralPath $Settings.PolicyFolder) { Start-Process explorer.exe -ArgumentList "`"$($Settings.PolicyFolder)`"" }
+    else { $TxtPolicyStatus.Text = 'The folder is created with the first backup.' }
+})
+
+$BtnLgpoBrowse.Add_Click({
+    $lgpoDialog = New-Object Microsoft.Win32.OpenFileDialog
+    $lgpoDialog.Title  = 'Choose LGPO.exe'
+    $lgpoDialog.Filter = 'LGPO.exe|LGPO.exe|Programs (*.exe)|*.exe'
+    if ($lgpoDialog.ShowDialog() -ne $true) { return }
+    if (-not (Test-LgpoFile $lgpoDialog.FileName)) {
+        Show-Message -Text "This file has no valid Microsoft signature, so Winsoft will not run it as administrator." -Title "LGPO.exe" -Icon Warning | Out-Null
+        return
+    }
+    $Settings.LgpoPath = $lgpoDialog.FileName
+    $PolicyState.Lgpo = $null
+    Update-Settings
+    Update-PolicyPage
+})
+
+$BtnLgpoDownload.Add_Click({
+    $BtnLgpoDownload.IsEnabled = $false
+    $BtnLgpoDownload.Content = 'Downloading...'
+    Start-BackgroundJob -Script $LgpoDownloadScript -Job @{ Url = $LgpoDownloadUrl; Target = $LgpoDefaultPath } -OnDone {
+        param($ignored, $downloadError)
+        $BtnLgpoDownload.IsEnabled = $true
+        $BtnLgpoDownload.Content = 'Download from Microsoft'
+        $PolicyState.Lgpo = $null
+        Update-PolicyPage
+        if (-not $downloadError) { $TxtPolicyStatus.Text = 'LGPO.exe is ready.'; return }
+        $answer = Show-Message -Text "The download did not work:`n$downloadError`n`nOpen Microsoft's download page? Tick LGPO.zip there, unpack it, then use `"I have it...`"." -Title "LGPO.exe" -Buttons YesNo -Icon Warning
+        if ($answer -eq [System.Windows.MessageBoxResult]::Yes) { Start-Process $LgpoDownloadPage }
+    }
+})
+# ==============================================================================
+# PAGE: Settings
+# ==============================================================================
+
+foreach ($radio in @($RadSmart, $RadRecycle, $RadPermanent)) {
+    $radio.IsChecked = ($radio.Tag -eq $Settings.DeleteMode)
+    # Added after the start value is set, so opening the window does not write the file
+    $radio.Add_Checked({ $Settings.DeleteMode = [string]$this.Tag; Update-Settings })
+}
+
+$AgeChoices = @(0, 7, 14, 30, 60, 90, 180, 365)
+if ($AgeChoices -notcontains $Settings.MinAgeDays) { $AgeChoices = @($AgeChoices + $Settings.MinAgeDays | Sort-Object) }
+$CmbMinAge.ItemsSource = @($AgeChoices | ForEach-Object { "$_ days" })
+$CmbMinAge.SelectedIndex = [array]::IndexOf($AgeChoices, $Settings.MinAgeDays)
+$CmbMinAge.Add_SelectionChanged({ $Settings.MinAgeDays = $AgeChoices[$CmbMinAge.SelectedIndex]; Update-Settings })
+
+function Update-ProjectList { $LstProjects.ItemsSource = @(Get-ProjectFolders) }
+Update-ProjectList
+$LstProjects.Add_SelectionChanged({ $BtnProjectRemove.IsEnabled = ($null -ne $LstProjects.SelectedItem) })
+
+$BtnProjectAdd.Add_Click({
+    $folder = Select-Folder -Description 'Choose a folder that holds your projects'
+    if (-not $folder) { return }
+    if (@(Get-ProjectFolders) -contains $folder) { return }
+    $Settings.ProjectFolders = [string[]]@(@(Get-ProjectFolders) + $folder)
+    Update-Settings
+    Update-ProjectList
+})
+$BtnProjectRemove.Add_Click({
+    $gone = [string]$LstProjects.SelectedItem
+    $Settings.ProjectFolders = [string[]]@(Get-ProjectFolders | Where-Object { $_ -ne $gone })
+    Update-Settings
+    Update-ProjectList
+})
+
+$TxtPolicyFolder.Text = $Settings.PolicyFolder
+$BtnPolicyFolderChange.Add_Click({
+    $folder = Select-Folder -Description 'Choose where Group Policy backups are kept' -Start $Settings.PolicyFolder
+    if (-not $folder) { return }
+    $Settings.PolicyFolder = $folder
+    $TxtPolicyFolder.Text = $folder
+    Update-Settings
+})
 # ==============================================================================
 # START
 # ==============================================================================

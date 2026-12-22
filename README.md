@@ -6,6 +6,13 @@ Script to install apps (run in powershell)
 irm https://raw.githubusercontent.com/AbsoluteWinter/winsoft/refs/heads/main/build/winsoft.ps1 | iex
 ```
 
+### What it does
+
+- **Install apps**: pick apps and install them with winget, pip, Chocolatey or Scoop.
+- **Free up space**: find and clean what dev tools leave behind: package caches (uv, pip, npm, Cargo, Gradle, NuGet...), project folders (`node_modules`, `.venv`, `target`, `__pycache__`...), Docker, WSL virtual disks, and editor and AI caches. The scan only reads. Files tracked by Git, Docker volumes and folders in use are left alone.
+- **Group Policy**: back up and restore Local Group Policy with Microsoft's LGPO.exe. A restore backs up the current policy first.
+- **Settings**: delete for good or use the Recycle Bin, which project folders to scan, where policy backups go. Kept in `%APPDATA%\Winsoft\settings.json`.
+
 ### UniGetUI bundles
 
 The same app list is also available as [UniGetUI](https://github.com/Devolutions/UniGetUI) bundles. Download one, then open it in UniGetUI under **Package Bundles > Open bundle**:
@@ -42,6 +49,8 @@ The build checks `catalog.json` first and stops on errors such as a bad or repea
 | `uv run scripts/build.py check` | Exits with 1 if anything in `build/` is out of date (for CI or a pre-commit hook) |
 | `uv run scripts/build.py --sort` | Sorts `src/catalog.json` by group, then name, then builds |
 | `uv run scripts/build.py --no-parse` | Skips the PowerShell parse check (for machines without PowerShell) |
+
+Test the cleanup on made-up folders in TEMP: `powershell -NoProfile -ExecutionPolicy Bypass -File tests\cleanup.ps1`.
 
 To test without building, run the built file: `powershell -NoProfile -ExecutionPolicy Bypass -File build\winsoft.ps1`.
 

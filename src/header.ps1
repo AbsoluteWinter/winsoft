@@ -1,10 +1,12 @@
 <#
 .SYNOPSIS
-Windows Software Batch Installer v2.1.1 - single-file edition for irm | iex.
+Windows Software Batch Installer v2.2.0 - single-file edition for irm | iex.
 
 .DESCRIPTION
 Pick apps in a GUI and install them with winget, pip, Chocolatey or Scoop. Everything is in
 this one file, including the app catalog, so it can run straight from a URL.
+It can also free space taken by dev tools (package caches, project folders, Docker, WSL) and
+back up or restore Local Group Policy.
 The GUI can install winget, Chocolatey and Scoop themselves, and the install script sets up
 Chocolatey or Scoop by itself when a ticked app needs it.
 

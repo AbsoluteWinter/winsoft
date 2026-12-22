@@ -56,6 +56,38 @@ $BtnDeselectAll.Add_Click({
 $GridApps.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::CheckedEvent, [System.Windows.RoutedEventHandler]{ Update-Status })
 $GridApps.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::UncheckedEvent, [System.Windows.RoutedEventHandler]{ Update-Status })
 
+# Group header tick box: ticks every shown app of the group, or unticks them when all are ticked
+$GridApps.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{
+    param($sender, $e)
+    $box = $e.OriginalSource
+    if (-not ($box -is [System.Windows.Controls.CheckBox])) { return }
+    $viewGroup = $box.DataContext
+    if (-not ($viewGroup -is [System.Windows.Data.CollectionViewGroup])) { return }
+    $groupItems = @($viewGroup.Items)
+    $tickGroup = @($groupItems | Where-Object { -not $_.IsSelected }).Count -gt 0
+    foreach ($groupApp in $groupItems) { $groupApp.IsSelected = $tickGroup }
+    if ($ChkSelectedOnly.IsChecked) { $CollectionView.Refresh() }
+    Update-Status
+    $e.Handled = $true
+})
+
+if ($BtnExpandGroups) { $BtnExpandGroups.Add_Click({ [BatchInstallerV22.AppGroup]::SetAllExpanded($true) }) }
+if ($BtnCollapseGroups) { $BtnCollapseGroups.Add_Click({ [BatchInstallerV22.AppGroup]::SetAllExpanded($false) }) }
+
+# Column sort: sort inside each group and keep the groups in A-Z order
+$GridApps.Add_Sorting({
+    param($sender, $e)
+    $e.Handled = $true
+    $sortColumn = $e.Column
+    if ([string]::IsNullOrEmpty($sortColumn.SortMemberPath)) { return }
+    $newDirection = if ($sortColumn.SortDirection -eq [System.ComponentModel.ListSortDirection]::Ascending) {
+        [System.ComponentModel.ListSortDirection]::Descending
+    } else { [System.ComponentModel.ListSortDirection]::Ascending }
+    foreach ($otherColumn in $GridApps.Columns) { if ($otherColumn -ne $sortColumn) { $otherColumn.SortDirection = $null } }
+    Set-AppSort -Property $sortColumn.SortMemberPath -Direction $newDirection
+    $sortColumn.SortDirection = $newDirection
+})
+
 # Double-click a row (not the header or the checkbox) to tick it
 $GridApps.Add_MouseDoubleClick({
     param($sender, $e)
@@ -69,7 +101,11 @@ $GridApps.Add_MouseDoubleClick({
 # Space ticks the current row
 $GridApps.Add_PreviewKeyDown({
     param($sender, $e)
-    if ($e.Key -eq [System.Windows.Input.Key]::Space) { Switch-CurrentRow; $e.Handled = $true }
+    # Only on rows: Space on a group header opens, closes or ticks the group as usual
+    if ($e.Key -ne [System.Windows.Input.Key]::Space) { return }
+    if (-not (Get-VisualAncestor -Start $e.OriginalSource -Type ([System.Windows.Controls.DataGridRow]))) { return }
+    Switch-CurrentRow
+    $e.Handled = $true
 })
 
 # Ctrl+F jumps to the search box
@@ -77,6 +113,7 @@ $Window.Add_PreviewKeyDown({
     param($sender, $e)
     $ctrl = ([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0
     if ($ctrl -and $e.Key -eq [System.Windows.Input.Key]::F) {
+        $NavApps.IsChecked = $true
         $TxtSearch.Focus() | Out-Null
         $TxtSearch.SelectAll()
         $e.Handled = $true
@@ -121,6 +158,8 @@ What it does:
 - Installs winget, Chocolatey and Scoop when you press their Install button,
   or by itself when a ticked app needs them
 - Presets and the app list come from catalog.json
+- Frees space taken by package caches, project folders, Docker, WSL and editors
+- Backs up and restores Local Group Policy with Microsoft's LGPO.exe
 - Imports UniGetUI lists and exports .json lists or standalone .ps1 install scripts
 
 Keyboard: Ctrl+F search, Esc clear search, Space or double-click to tick a row.
@@ -238,7 +277,7 @@ $BtnInstall.Add_Click({
     $chocoTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Chocolatey' }).Count
     $scoopTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Scoop' }).Count
 
-    $confirmText = "Install $($selectedApps.Count) app(s) in a new PowerShell window, $mode?"
+    $confirmText = "Install $($selectedApps.Count) app(s) in a new PowerShell window, ${mode}?"
     if ($chocoTicked -gt 0) {
         $confirmText += "`n`n- $chocoTicked app(s) use Chocolatey. They install together in one administrator window"
         if (-not (Test-ChocoAvailable)) { $confirmText += ", after Chocolatey itself is installed" }

@@ -1,6 +1,6 @@
 # Winsoft
 
-Windows Software Batch Installer: a WPF GUI to pick apps and install them with winget, pip, Chocolatey or Scoop. People run it with `irm https://raw.githubusercontent.com/AbsoluteWinter/winsoft/refs/heads/main/build/winsoft.ps1 | iex`, so it must ship as one file.
+Windows Software Batch Installer: a WPF GUI to install apps (winget, pip, Chocolatey, Scoop), free space taken by dev tools, and back up or restore Local Group Policy. People run it with `irm https://raw.githubusercontent.com/AbsoluteWinter/winsoft/refs/heads/main/build/winsoft.ps1 | iex`, so it must ship as one file.
 
 ## Layout
 
@@ -8,6 +8,7 @@ Windows Software Batch Installer: a WPF GUI to pick apps and install them with w
 - `src/modules/NN-Name.ps1` - the code, joined in file-name order. The order matters: modules contain script-level code, not only functions.
 - `src/catalog.json` - app list and presets.
 - `src/ui/MainWindow.xaml` - the window.
+- `tests/cleanup.ps1` - tests for the cleanup, settings and policy list, on made-up folders in TEMP.
 - `scripts/build.py` - joins everything into `build/winsoft.ps1` and writes the UniGetUI bundles.
 - `build/winsoft.ps1` - generated, tracked, and the URL people use. Never edit it by hand.
 - `build/unigetui/*.ubundle` - generated UniGetUI bundles: `winsoft-all` plus one per preset. A bundle whose preset was removed is deleted on the next build.
@@ -28,14 +29,34 @@ Windows Software Batch Installer: a WPF GUI to pick apps and install them with w
 - The STA relaunch saves `$BatchInstallerMain.ToString()` to a temp file and runs that file, so all code has to live inside the wrapper.
 - `30-ScriptGen.ps1` copies some functions into the generated install script as text (for example `${function:Ensure-WingetInstalled}`). Those functions must not depend on anything else in the GUI script.
 
+## Window and pages
+
+- Every `x:Name` in the XAML becomes a variable with the same name (`72-Window.ps1`).
+- One page per sidebar entry: `PageApps`, `PageClean`, `PagePolicy`, `PageSettings`. `75-Shell.ps1` switches between them and has `Start-BackgroundJob` for work that must not block the window.
+- User settings: `12-Settings.ps1`, written only when the user changes something.
+- The app list is grouped by `Group`. Group headers bind to `Items[0].GroupState`: the `AppGroup` object that every app of the group shares (`71-ViewModel.ps1`). This keeps a group open or closed after `$CollectionView.Refresh()`. Sort with `Set-AppSort`, which keeps the groups in A-Z order.
+
+## Cleanup
+
+- Add a cache in `43-CleanRules.ps1`. Prefer `Sub` (clean known folders only) over cleaning the whole base folder. If `Env` can move the cache and there is no `Sub`, add `Proof`.
+- `Level` decides the default tick: only `Automatic` is suggested. If the user has to run a command to get it back, use `Reinstall`. If it may exist nowhere else, use `Check first`.
+- `42-CleanTypes.ps1` is C# 5 and is compiled on the first scan. After a change to it, rename the `WinsoftCleanN` namespace everywhere.
+- Keep these safety rules: never follow links or junctions; check `WhyUnsafe` right before deleting; rename a folder before deleting it (the in-use test); skip anything Git tracks; `dist`, `build`, `bin` and the like only when Git ignores them; never offer Docker volumes; pnpm's store only through `pnpm store prune`.
+
+## Group Policy
+
+- `46-GroupPolicy.ps1`. The elevated worker gets its values from a JSON file, never pasted into code, and runs LGPO.exe only with a valid Microsoft signature.
+- LGPO only adds and overwrites. "Also remove policies added since" moves `registry.pol` aside first and puts it back if the restore fails.
+
 ## Rules
 
 - Target Windows PowerShell 5.1: no PowerShell 7-only syntax such as `??`, `?.`, ternaries or `ForEach-Object -Parallel`.
 - Source files must be plain ASCII with no BOM, because `irm` on 5.1 may decode the download as Latin-1. The build refuses non-ASCII; in JSON, write `\uXXXX` escapes.
-- The GUI runs unelevated. Only the generated install script elevates, and only when the user asks.
+- The GUI runs unelevated. Only separate worker windows elevate (install script, Group Policy, compacting virtual disks), and only when the user asks.
 - Package IDs reach the generated script only after `Test-PackageIdSafe` and `ConvertTo-PsSingleQuoted`. Keep that rule for any new field.
 - Catalog rules live in both `Read-AppCatalog` (`10-Common.ps1`) and `validate_catalog` (`scripts/build.py`). Change both together.
 - Version bump: update `$ScriptVersion` and `$ScriptReleaseDate` in `10-Common.ps1` and the version in the `src/header.ps1` synopsis. If `AppItem` in `71-ViewModel.ps1` changes, also rename its `BatchInstallerVNN` namespace, because a PowerShell session cannot reload a changed type.
+- In strings, write `${name}?` and not `$name?`: PowerShell reads the question mark as part of the name.
 - Docs and code use plain ASCII punctuation.
 
 ## Checking a change

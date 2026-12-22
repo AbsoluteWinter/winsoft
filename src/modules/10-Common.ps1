@@ -4,8 +4,8 @@
 # ==============================================================================
 
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "2.1.1"
-$ScriptReleaseDate = "2026-12-12"
+$ScriptVersion     = "2.2.0"
+$ScriptReleaseDate = "2026-12-23"
 $ScriptAuthor      = "Nam Hoang"
 
 

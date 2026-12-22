@@ -20,7 +20,37 @@ function Refresh-FilterDropdowns {
     $CmbSource.SelectedItem = if ($sources -contains $prevSource) { $prevSource } else { "All sources" }
 }
 
+function Set-AppSort {
+    <#
+    .SYNOPSIS
+    Sort the app list inside its groups. The groups themselves always stay in A-Z order.
+
+    .PARAMETER Property
+    AppItem property to sort by, for example Name or InstallStatus.
+
+    .PARAMETER Direction
+    Ascending or Descending.
+    #>
+    param(
+        [string]$Property = 'Name',
+        [System.ComponentModel.ListSortDirection]$Direction = [System.ComponentModel.ListSortDirection]::Ascending
+    )
+    $ascending = [System.ComponentModel.ListSortDirection]::Ascending
+    $deferral = $CollectionView.DeferRefresh()
+    try {
+        $CollectionView.SortDescriptions.Clear()
+        $CollectionView.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription 'Group', $ascending))
+        $CollectionView.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription $Property, $Direction))
+        if ($Property -ne 'Name') { $CollectionView.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription 'Name', $ascending)) }
+    }
+    finally { $deferral.Dispose() }
+}
+
+# The list is grouped by catalog group; every group starts open
 $CollectionView = [System.Windows.Data.CollectionViewSource]::GetDefaultView($Apps)
+$CollectionView.GroupDescriptions.Add((New-Object System.Windows.Data.PropertyGroupDescription 'Group'))
+Set-AppSort
+[BatchInstallerV22.AppGroup]::SetAllExpanded($true)
 $GridApps.ItemsSource = $CollectionView
 
 # Shared state for event handlers (no $Script: scope, which is the global scope under iex).
@@ -57,6 +87,14 @@ function Update-Status {
     if ($paidCount -gt 0)  { $hintParts.Add("$paidCount app(s) need a license") }
     $TxtSelectionHint.Text = if ($hintParts.Count -gt 0) { ($hintParts -join '  |  ') }
                              else { "Tip: double-click a row or press Space to tick it. Ctrl+F jumps to search." }
+
+    # Group headers: how many of the shown apps are ticked, and the state of their tick box
+    foreach ($viewGroup in @($CollectionView.Groups)) {
+        if ($null -eq $viewGroup -or $viewGroup.ItemCount -eq 0) { continue }
+        $groupTicked = 0
+        foreach ($groupApp in $viewGroup.Items) { if ($groupApp.IsSelected) { $groupTicked++ } }
+        $viewGroup.Items[0].GroupState.SetCounts($viewGroup.ItemCount, $groupTicked)
+    }
 
     # Keep the header checkbox in sync: all, none, or some of the visible rows
     if (-not $ChkHeaderSelect) { return }
@@ -140,7 +178,7 @@ function Start-ManagerSetup {
 
     switch ($Which) {
         'winget' {
-            $question = "Install winget (App Installer) for $env:USERNAME?`n`nA PowerShell window downloads it from Microsoft and installs it."
+            $question = "Install winget (App Installer) for ${env:USERNAME}?`n`nA PowerShell window downloads it from Microsoft and installs it."
             $code = "$BootstrapWingetCode`r`n`$ok = Ensure-WingetInstalled"
             $elevate = $false
         }
@@ -150,7 +188,7 @@ function Start-ManagerSetup {
             $elevate = -not $IsElevated
         }
         'scoop' {
-            $question = "Install Scoop for $env:USERNAME?`n`nA PowerShell window runs Scoop's official installer from get.scoop.sh. If this user's PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires."
+            $question = "Install Scoop for ${env:USERNAME}?`n`nA PowerShell window runs Scoop's official installer from get.scoop.sh. If this user's PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires."
             if ($IsElevated) {
                 $question += "`n`nThis window runs as administrator, so Scoop is installed with -RunAsAdmin into the profile of the account that approved it. Scoop recommends a normal (not elevated) window instead."
             }
