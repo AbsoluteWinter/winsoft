@@ -3,6 +3,9 @@ param(
     [switch]$ValidateCatalog
 )
 
+# This script block itself, to open the window again after a language change (80-Start.ps1)
+$SelfBlock = $MyInvocation.MyCommand.ScriptBlock
+
 # Options for irm | iex, which cannot pass arguments
 if ([string]::IsNullOrWhiteSpace($CatalogPath) -and $env:BATCHINSTALLER_CATALOG) { $CatalogPath = $env:BATCHINSTALLER_CATALOG }
 if (-not $ValidateCatalog -and $env:BATCHINSTALLER_VALIDATE -eq '1') { $ValidateCatalog = [switch]$true }

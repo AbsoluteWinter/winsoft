@@ -12,7 +12,7 @@ function Read-WinsoftSettings {
 
     .OUTPUTS
     Hashtable with DeleteMode (smart, recycle, permanent), MinAgeDays, ProjectFolders,
-    PolicyFolder and LgpoPath.
+    PolicyFolder, LgpoPath and Language.
     #>
     [OutputType([hashtable])]
     param([string]$Path = $SettingsPath)
@@ -23,6 +23,7 @@ function Read-WinsoftSettings {
         ProjectFolders = $null      # $null = not chosen yet, use Get-DefaultProjectFolders
         PolicyFolder   = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Winsoft\Group Policy'
         LgpoPath       = ''
+        Language       = 'auto'     # auto = follow Windows, or a code from 13-Language.ps1
     }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $settings }
     try { $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json }
@@ -38,6 +39,8 @@ function Read-WinsoftSettings {
     }
     $settings.PolicyFolder = [string](Get-JsonValue $doc 'policy_folder' $settings.PolicyFolder)
     $settings.LgpoPath     = [string](Get-JsonValue $doc 'lgpo_path' '')
+    $lang = [string](Get-JsonValue $doc 'language' '')
+    if (@('auto', 'en', 'vi') -contains $lang) { $settings.Language = $lang }
     return $settings
 }
 
@@ -50,6 +53,7 @@ function Save-WinsoftSettings {
         project_folders = $Settings.ProjectFolders
         policy_folder   = $Settings.PolicyFolder
         lgpo_path       = $Settings.LgpoPath
+        language        = $Settings.Language
     }
     $dir = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop }

@@ -7,5 +7,5 @@ function Get-SelectedCatalog {
     if ([string]::IsNullOrWhiteSpace($CatalogPath)) { return Read-AppCatalog -Json $EmbeddedCatalogJson }
     return Read-AppCatalog -Path $CatalogPath
 }
-$CatalogLabel = if ([string]::IsNullOrWhiteSpace($CatalogPath)) { "built in (v$ScriptVersion)" } else { $CatalogPath }
+$CatalogLabel = if ([string]::IsNullOrWhiteSpace($CatalogPath)) { (T 'built in (v{0})' $ScriptVersion) } else { $CatalogPath }
 

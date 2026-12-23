@@ -3,6 +3,11 @@
 # ==============================================================================
 #{MainWindowXaml}
 
+# Translate the window before it is loaded. Bindings and texts without a translation stay.
+foreach ($attribute in @($XAML.SelectNodes('//@Text | //@Content | //@ToolTip | //@Header'))) {
+    if (-not $attribute.Value.StartsWith('{')) { $attribute.Value = T $attribute.Value }
+}
+
 $Reader = (New-Object System.Xml.XmlNodeReader $XAML)
 $Window = [Windows.Markup.XamlReader]::Load($Reader)
 
@@ -21,9 +26,9 @@ if ($IsElevated) {
     # Child windows inherit elevation anyway, so show that honestly
     $ChkRunAsAdmin.IsChecked = $true
     $ChkRunAsAdmin.IsEnabled = $false
-    $ChkRunAsAdmin.ToolTip = "This window already runs as administrator, so installs will too."
+    $ChkRunAsAdmin.ToolTip = (T 'This window already runs as administrator, so installs will too.')
 }
 
-$CmbStatus.ItemsSource = @("All statuses", "Not Installed", "Installed", "Unknown")
+$CmbStatus.ItemsSource = @((T 'All statuses'), (T 'Not Installed'), (T 'Installed'), (T 'Unknown'))
 $CmbStatus.SelectedIndex = 0
 

@@ -71,8 +71,8 @@ $GridApps.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent
     $e.Handled = $true
 })
 
-if ($BtnExpandGroups) { $BtnExpandGroups.Add_Click({ [BatchInstallerV22.AppGroup]::SetAllExpanded($true) }) }
-if ($BtnCollapseGroups) { $BtnCollapseGroups.Add_Click({ [BatchInstallerV22.AppGroup]::SetAllExpanded($false) }) }
+if ($BtnExpandGroups) { $BtnExpandGroups.Add_Click({ [BatchInstallerV23.AppGroup]::SetAllExpanded($true) }) }
+if ($BtnCollapseGroups) { $BtnCollapseGroups.Add_Click({ [BatchInstallerV23.AppGroup]::SetAllExpanded($false) }) }
 
 # Column sort: sort inside each group and keep the groups in A-Z order
 $GridApps.Add_Sorting({
@@ -122,13 +122,13 @@ $Window.Add_PreviewKeyDown({
 
 $BtnImport.Add_Click({
     $openDialog = New-Object Microsoft.Win32.OpenFileDialog
-    $openDialog.Title  = "Select UniGetUI JSON Export File"
-    $openDialog.Filter = "UniGetUI lists (*.json;*.ubundle)|*.json;*.ubundle|All Files (*.*)|*.*"
+    $openDialog.Title  = (T 'Select UniGetUI JSON Export File')
+    $openDialog.Filter = (T 'UniGetUI lists (*.json;*.ubundle)|*.json;*.ubundle|All Files (*.*)|*.*')
     if ($openDialog.ShowDialog() -ne $true) { return }
 
     try {
         $rawJson = Get-Content -LiteralPath $openDialog.FileName -Raw -Encoding UTF8 | ConvertFrom-Json
-        if (-not $rawJson.packages) { throw "The selected JSON file does not contain a valid 'packages' array." }
+        if (-not $rawJson.packages) { throw (T 'The selected JSON file does not contain a valid ''packages'' array.') }
 
         # Validate every entry BEFORE touching the current list
         $parsed  = New-Object System.Collections.Generic.List[object]
@@ -137,11 +137,11 @@ $BtnImport.Add_Click({
             $pkgId = [string]$pkg.Id
             $pkgManager = if ($pkg.ManagerName) { ([string]$pkg.ManagerName).ToLowerInvariant() } else { "winget" }
             if (-not (Test-PackageIdSafe $pkgId)) {
-                $skipped.Add($(if ([string]::IsNullOrWhiteSpace($pkgId)) { "<missing Id>" } else { $pkgId }))
+                $skipped.Add($(if ([string]::IsNullOrWhiteSpace($pkgId)) { (T '<missing Id>') } else { $pkgId }))
                 continue
             }
             if (@('winget', 'pip', 'choco', 'chocolatey', 'scoop') -notcontains $pkgManager) {
-                $skipped.Add("$pkgId (manager '$($pkg.ManagerName)' is not supported)")
+                $skipped.Add((T '{0} (manager ''{1}'' is not supported)' $pkgId $($pkg.ManagerName)))
                 continue
             }
             $parsed.Add([PSCustomObject]@{
@@ -151,9 +151,9 @@ $BtnImport.Add_Click({
                 Source  = $(if ($pkg.Source) { [string]$pkg.Source } else { $pkgManager })
             })
         }
-        if ($parsed.Count -eq 0) { throw "No package in the file can be used ($($skipped.Count) skipped)." }
+        if ($parsed.Count -eq 0) { throw (T 'No package in the file can be used ({0} skipped).' $($skipped.Count)) }
 
-        $modeChoice = Show-Message -Text "Found $($parsed.Count) usable package(s) in the file ($($skipped.Count) skipped).`n`n- Yes: REPLACE the current list and tick the imported apps.`n- No: ADD new packages to the current list and tick them.`n- Cancel: do nothing." -Title "Import Mode" -Buttons YesNoCancel -Icon Question
+        $modeChoice = Show-Message -Text (T 'Found {0} usable package(s) in the file ({1} skipped).\n\n- Yes: REPLACE the current list and tick the imported apps.\n- No: ADD new packages to the current list and tick them.\n- Cancel: do nothing.' $($parsed.Count) $($skipped.Count)) -Title (T 'Import Mode') -Buttons YesNoCancel -Icon Question
         if ($modeChoice -eq [System.Windows.MessageBoxResult]::Cancel) { return }
 
         if ($modeChoice -eq [System.Windows.MessageBoxResult]::Yes) { $Apps.Clear() }
@@ -175,11 +175,11 @@ $BtnImport.Add_Click({
 
         if ($skipped.Count -gt 0) {
             $preview = ($skipped | Select-Object -First 12) -join "`n"
-            Show-Message -Text "$($skipped.Count) package(s) were skipped (Id missing, characters that are not allowed, or a package manager this tool does not use):`n`n$preview" -Title "Some Packages Skipped" -Icon Warning | Out-Null
+            Show-Message -Text (T '{0} package(s) were skipped (Id missing, characters that are not allowed, or a package manager this tool does not use):\n\n{1}' $($skipped.Count) $preview) -Title (T 'Some Packages Skipped') -Icon Warning | Out-Null
         }
     }
     catch {
-        Show-Message -Text "Failed to import the file:`n$($_.Exception.Message)" -Title "Import Error" -Icon Error | Out-Null
+        Show-Message -Text (T 'Failed to import the file:\n{0}' $($_.Exception.Message)) -Title (T 'Import Error') -Icon Error | Out-Null
     }
 })
 
@@ -188,8 +188,8 @@ $BtnExport.Add_Click({
     if ($selectedApps.Count -eq 0) { return }
 
     $saveDialog = New-Object Microsoft.Win32.SaveFileDialog
-    $saveDialog.Title    = "Export Ticked Applications ($($selectedApps.Count) apps)"
-    $saveDialog.Filter   = "UniGetUI Export JSON (*.json)|*.json|Standalone Install Script (*.ps1)|*.ps1"
+    $saveDialog.Title    = (T 'Export Ticked Applications ({0} apps)' $($selectedApps.Count))
+    $saveDialog.Filter   = (T 'UniGetUI Export JSON (*.json)|*.json|Standalone Install Script (*.ps1)|*.ps1')
     $saveDialog.FileName = "Selected-Apps-$(Get-Date -Format 'yyyyMMdd')"
     if ($saveDialog.ShowDialog() -ne $true) { return }
 
@@ -211,13 +211,13 @@ $BtnExport.Add_Click({
             $exportObject | ConvertTo-Json -Depth 5 | Out-File -FilePath $filePath -Encoding UTF8
         }
         elseif ($ext -eq ".ps1") {
-            if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action "export them")) { return }
+            if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action (T 'export them'))) { return }
             Get-InstallScriptContent -SelectedList $selectedApps -Silent | Out-File -FilePath $filePath -Encoding UTF8
         }
-        Show-Message -Text "Exported $($selectedApps.Count) application(s) to:`n$filePath" -Title "Export Complete" | Out-Null
+        Show-Message -Text (T 'Exported {0} application(s) to:\n{1}' $($selectedApps.Count) $filePath) -Title (T 'Export Complete') | Out-Null
     }
     catch {
-        Show-Message -Text "Export failed:`n$($_.Exception.Message)" -Title "Export Error" -Icon Error | Out-Null
+        Show-Message -Text (T 'Export failed:\n{0}' $($_.Exception.Message)) -Title (T 'Export Error') -Icon Error | Out-Null
     }
 })
 
@@ -226,25 +226,25 @@ $BtnInstall.Add_Click({
     if ($selectedApps.Count -eq 0) { return }
 
     $runAsAdmin = [bool]$ChkRunAsAdmin.IsChecked -and -not $IsElevated
-    $mode = if ($runAsAdmin -or $IsElevated) { "as administrator" } else { "as $env:USERNAME" }
+    $mode = if ($runAsAdmin -or $IsElevated) { (T 'as administrator') } else { (T 'as {0}' $env:USERNAME) }
     $chocoTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Chocolatey' }).Count
     $scoopTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Scoop' }).Count
 
-    $confirmText = "Install $($selectedApps.Count) app(s) in a new PowerShell window, ${mode}?"
+    $confirmText = (T 'Install {0} app(s) in a new PowerShell window, {1}?' $($selectedApps.Count) ${mode})
     if ($chocoTicked -gt 0) {
-        $confirmText += "`n`n- $chocoTicked app(s) use Chocolatey. They install together in one administrator window"
-        if (-not (Test-ChocoAvailable)) { $confirmText += ", after Chocolatey itself is installed" }
+        $confirmText += ("`n`n" + (T '- {0} app(s) use Chocolatey. They install together in one administrator window' $chocoTicked))
+        if (-not (Test-ChocoAvailable)) { $confirmText += (T ', after Chocolatey itself is installed') }
         $confirmText += "."
     }
     if ($scoopTicked -gt 0) {
-        $scoopUser = if ($runAsAdmin -or $IsElevated) { "the administrator account" } else { $env:USERNAME }
-        $confirmText += "`n`n- $scoopTicked app(s) use Scoop and install for $scoopUser"
-        if (-not (Test-ScoopAvailable)) { $confirmText += ", after Scoop itself is installed" }
+        $scoopUser = if ($runAsAdmin -or $IsElevated) { (T 'the administrator account') } else { $env:USERNAME }
+        $confirmText += ("`n`n" + (T '- {0} app(s) use Scoop and install for {1}' $scoopTicked $scoopUser))
+        if (-not (Test-ScoopAvailable)) { $confirmText += (T ', after Scoop itself is installed') }
         $confirmText += "."
     }
-    $confirm = Show-Message -Text $confirmText -Title "Confirm Installation" -Buttons YesNo -Icon Question
+    $confirm = Show-Message -Text $confirmText -Title (T 'Confirm Installation') -Buttons YesNo -Icon Question
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
-    if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action "install them")) { return }
+    if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action (T 'install them'))) { return }
 
     $tempScript = Join-Path $env:TEMP ("Run-BatchInstall_{0}.ps1" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     Get-InstallScriptContent -SelectedList $selectedApps | Out-File -FilePath $tempScript -Encoding UTF8
@@ -256,7 +256,7 @@ $BtnInstall.Add_Click({
     }
     catch {
         # Most often: the admin prompt was cancelled
-        Show-Message -Text "The install window did not start:`n$($_.Exception.Message)" -Title "Install Not Started" -Icon Warning | Out-Null
+        Show-Message -Text (T 'The install window did not start:\n{0}' $($_.Exception.Message)) -Title (T 'Install Not Started') -Icon Warning | Out-Null
     }
 })
 

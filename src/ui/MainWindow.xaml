@@ -267,6 +267,7 @@
                     <RadioButton x:Name="NavApps"     Style="{StaticResource Nav}" Content="Install apps" IsChecked="True"/>
                     <RadioButton x:Name="NavClean"    Style="{StaticResource Nav}" Content="Free up space"/>
                     <RadioButton x:Name="NavSpecs"    Style="{StaticResource Nav}" Content="This PC"/>
+                    <RadioButton x:Name="NavTweaks"   Style="{StaticResource Nav}" Content="Utilities"/>
                     <RadioButton x:Name="NavPolicy"   Style="{StaticResource Nav}" Content="Group Policy"/>
                     <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" Content="Settings"/>
                     <RadioButton x:Name="NavAbout"    Style="{StaticResource Nav}" Content="About"/>
@@ -477,7 +478,7 @@
                                     <Border Background="{Binding StatusBackground}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
                                             <Ellipse Width="7" Height="7" Fill="{Binding StatusColor}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBlock Text="{Binding InstallStatus}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold"/>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
@@ -587,7 +588,7 @@
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <Border Background="{Binding LevelBackground}" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Level}" Foreground="{Binding LevelColor}" FontSize="12" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding LevelText}" Foreground="{Binding LevelColor}" FontSize="12" FontWeight="SemiBold"/>
                                             </Border>
                                             <Grid Grid.Column="1" Margin="8,0,4,0">
                                                 <TextBlock Text="{Binding Note}" FontSize="11.5" Foreground="#6B7280" TextWrapping="Wrap" MaxHeight="34"
@@ -716,6 +717,13 @@
                 <TextBlock Text="Changes are saved right away." Style="{StaticResource PageHint}" Margin="0,3,0,12"/>
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
+                        <TextBlock Text="Language" Style="{StaticResource CardTitle}"/>
+                        <ComboBox x:Name="CmbLanguage" Width="200" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+                        <TextBlock Text="Winsoft opens its window again in the new language. Your ticked apps stay ticked." Style="{StaticResource PageHint}" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
                         <TextBlock Text="How to delete" Style="{StaticResource CardTitle}"/>
                         <RadioButton x:Name="RadSmart" GroupName="DeleteMode" Tag="smart" Margin="0,10,0,0">
                             <StackPanel>
@@ -828,6 +836,8 @@
                         <TextBlock Text="Cleans package caches, project folders, Docker, WSL disks, and editor and AI caches." Style="{StaticResource PageHint}"/>
                         <TextBlock Text="This PC" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
                         <TextBlock Text="Shows the specs of this PC. They stay on this PC." Style="{StaticResource PageHint}"/>
+                        <TextBlock Text="Utilities" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
+                        <TextBlock Text="Turns Windows settings on and off: Explorer, right-click menu, long paths, Spotlight and Widgets." Style="{StaticResource PageHint}"/>
                         <TextBlock Text="Group Policy" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
                         <TextBlock Text="Backs up and restores Local Group Policy with Microsoft's LGPO.exe." Style="{StaticResource PageHint}"/>
                     </StackPanel>
@@ -840,5 +850,33 @@
                 </Border>
             </StackPanel>
         </ScrollViewer>
+
+        <!-- ================= Page 7: Utilities ================= -->
+        <Grid x:Name="PageTweaks" Grid.Column="1" Margin="18,16,0,14" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel Margin="0,0,18,12">
+                <TextBlock Text="Utilities" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="A tick shows what is on now. Change the ticks, then press Apply. Unticking brings back the Windows default." Style="{StaticResource PageHint}"/>
+            </StackPanel>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <!-- The cards are created from the list in 49-Tweaks.ps1 -->
+                <StackPanel x:Name="PanelTweaks" Margin="0,0,18,0" MaxWidth="820" HorizontalAlignment="Left"/>
+            </ScrollViewer>
+            <Grid Grid.Row="2" Margin="0,12,18,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="BtnRestartExplorer" Style="{StaticResource Btn}" Content="Restart Explorer" VerticalAlignment="Center"
+                        ToolTip="Closes open folder windows and reloads the taskbar, so changes to Explorer show up"/>
+                <TextBlock x:Name="TxtTweakStatus" Grid.Column="1" FontSize="12.5" Foreground="#4B5563" VerticalAlignment="Center" Margin="16,0" TextWrapping="Wrap"/>
+                <Button x:Name="BtnTweakApply" Grid.Column="2" Style="{StaticResource BtnPrimary}" Content="Apply" Height="38" Padding="22,0" FontSize="14" IsEnabled="False"/>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

@@ -22,7 +22,7 @@ function Format-Bytes {
 
 function Update-DriveText {
     $drives = foreach ($d in [IO.DriveInfo]::GetDrives()) {
-        if ($d.DriveType -eq [IO.DriveType]::Fixed -and $d.IsReady) { "$($d.Name.TrimEnd('\')) $(Format-Bytes $d.AvailableFreeSpace) free of $(Format-Bytes $d.TotalSize)" }
+        if ($d.DriveType -eq [IO.DriveType]::Fixed -and $d.IsReady) { (T '{0} {1} free of {2}' $($d.Name.TrimEnd('\')) $(Format-Bytes $d.AvailableFreeSpace) $(Format-Bytes $d.TotalSize)) }
     }
     $TxtDrives.Text = $drives -join '     '
 }
@@ -31,7 +31,7 @@ function Update-CleanStatus {
     Update-DriveText
     $busy = [bool]$CleanState.Busy
     $BtnCleanScan.IsEnabled = $true
-    $BtnCleanScan.Content = if ($busy) { 'Stop' } elseif ($CleanState.Scanned) { 'Scan again' } else { 'Scan this PC' }
+    $BtnCleanScan.Content = if ($busy) { (T 'Stop') } elseif ($CleanState.Scanned) { (T 'Scan again') } else { (T 'Scan this PC') }
     # One primary button at a time: Scan before the first scan, Clean after it
     $BtnCleanScan.Style = $Window.FindResource($(if ($busy -or $CleanState.Scanned) { 'Btn' } else { 'BtnPrimary' }))
     $GridClean.IsEnabled = -not $busy
@@ -43,7 +43,7 @@ function Update-CleanStatus {
     $extra  = @($ticked | Where-Object { -not $_.SizeKnown }).Count
 
     $BtnClean.IsEnabled = (-not $busy -and $ticked.Count -gt 0)
-    $BtnClean.Content = if ($ticked.Count -eq 0) { 'Clean' } elseif ($known -gt 0) { "Clean $(Format-Bytes $known)" } else { "Clean $($ticked.Count) item(s)" }
+    $BtnClean.Content = if ($ticked.Count -eq 0) { (T 'Clean') } elseif ($known -gt 0) { (T 'Clean {0}' $(Format-Bytes $known)) } else { (T 'Clean {0} item(s)' $($ticked.Count)) }
     $BtnCleanSuggested.IsEnabled = (-not $busy -and $open.Count -gt 0)
     $BtnCleanNone.IsEnabled = (-not $busy -and $ticked.Count -gt 0)
 
@@ -53,55 +53,55 @@ function Update-CleanStatus {
     foreach ($tab in @($TabAll, $TabPackages, $TabProjects, $TabDocker, $TabEditors)) {
         $bytes = [long]0; $n = 0
         foreach ($i in $open) { if (-not $tab.Tag -or $i.Category -eq $tab.Tag) { $n++; if ($i.SizeKnown) { $bytes += $i.Size } } }
-        $label = if ($tab.Tag) { $tab.Tag } else { 'All' }
+        $label = if ($tab.Tag) { T $tab.Tag } else { (T 'All') }
         $tab.Content = if ($bytes -gt 0) { "$label  $(Format-Bytes $bytes)" } elseif ($n -gt 0) { "$label  $n" } else { $label }
     }
 
     if ($busy) { return }
     if ($CleanState.Scanned) {
-        $TxtCleanStatus.Text = "Found $(Format-Bytes $sum) in $($open.Count) item(s)  |  $($ticked.Count) ticked"
-        if ($extra -gt 0) { $TxtCleanStatus.Text += "  |  $extra with a size known only afterwards" }
+        $TxtCleanStatus.Text = (T 'Found {0} in {1} item(s)  |  {2} ticked' $(Format-Bytes $sum) $($open.Count) $($ticked.Count))
+        if ($extra -gt 0) { $TxtCleanStatus.Text += ("  " + (T '|  {0} with a size known only afterwards' $extra)) }
     }
     $TxtCleanHint.Text = switch ($Settings.DeleteMode) {
-        'smart'     { 'Caches are deleted for good, project folders go to the Recycle Bin. Change this in Settings.' }
-        'recycle'   { 'Folders go to the Recycle Bin, which has to be emptied to free the space. Change this in Settings.' }
-        'permanent' { 'Everything is deleted for good. Change this in Settings.' }
+        'smart'     { (T 'Caches are deleted for good, project folders go to the Recycle Bin. Change this in Settings.') }
+        'recycle'   { (T 'Folders go to the Recycle Bin, which has to be emptied to free the space. Change this in Settings.') }
+        'permanent' { (T 'Everything is deleted for good. Change this in Settings.') }
     }
 }
 
 function Start-CleanScan {
     $CleanItems.Clear()
-    $progress = if ('WinsoftClean1.CleanProgress' -as [type]) { New-Object WinsoftClean1.CleanProgress } else { $null }
+    $progress = if ('WinsoftClean2.CleanProgress' -as [type]) { New-Object WinsoftClean2.CleanProgress } else { $null }
     $CleanState.Job = [hashtable]::Synchronized(@{
         TypeCode = $CleanTypeCode; Progress = $progress; Rules = $CleanRules
         ProjectFolders = [string[]]@(Get-ProjectFolders); MinAgeDays = $Settings.MinAgeDays
     })
     $CleanState.Busy = 'scan'
-    $TxtCleanEmptyTitle.Text = 'Scanning...'
-    $TxtCleanEmptyText.Text = 'This can take a few minutes when there are many projects. Nothing is changed.'
-    $TxtCleanStatus.Text = 'Scanning...'
+    $TxtCleanEmptyTitle.Text = (T 'Scanning...')
+    $TxtCleanEmptyText.Text = (T 'This can take a few minutes when there are many projects. Nothing is changed.')
+    $TxtCleanStatus.Text = (T 'Scanning...')
     Update-CleanStatus
 
     Start-BackgroundJob -Script $CleanScanScript -Job $CleanState.Job -OnTick {
-        if ($CleanState.Job.Progress -and $CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = "Scanning: $($CleanState.Job.Progress.Text)" }
+        if ($CleanState.Job.Progress -and $CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = (T 'Scanning: {0}' $($CleanState.Job.Progress.Text)) }
     } -OnDone {
         param($scanResult, $scanError)
         $CleanState.Busy = ''
         $CleanState.Scanned = $true
         if ($scanError) {
             $CleanState.Scanned = $false
-            $TxtCleanEmptyTitle.Text = 'The scan did not finish'
+            $TxtCleanEmptyTitle.Text = (T 'The scan did not finish')
             $TxtCleanEmptyText.Text = $scanError
-            $TxtCleanStatus.Text = 'Not scanned yet'
+            $TxtCleanStatus.Text = (T 'Not scanned yet')
             Update-CleanStatus
             return
         }
         foreach ($i in @($scanResult.Items | Sort-Object -Property @{ Expression = 'SizeKnown'; Descending = $true }, @{ Expression = 'Size'; Descending = $true })) { $CleanItems.Add($i) }
-        $TxtCleanEmptyTitle.Text = if ($scanResult.Cancelled) { 'Scan stopped' } else { 'Nothing worth cleaning' }
-        $TxtCleanEmptyText.Text = if ($scanResult.Cancelled) { 'Scan again to see what can be cleaned.' } else { 'No cache or build folder of 1 MB or more was found. Are your project folders listed in Settings?' }
+        $TxtCleanEmptyTitle.Text = if ($scanResult.Cancelled) { (T 'Scan stopped') } else { (T 'Nothing worth cleaning') }
+        $TxtCleanEmptyText.Text = if ($scanResult.Cancelled) { (T 'Scan again to see what can be cleaned.') } else { (T 'No cache or build folder of 1 MB or more was found. Are your project folders listed in Settings?') }
         Update-CleanStatus
         if ($scanResult.Notes.Count -gt 0) {
-            $TxtCleanHint.Text = $scanResult.Notes[0] + $(if ($scanResult.Notes.Count -gt 1) { " (+$($scanResult.Notes.Count - 1) more, point here)" })
+            $TxtCleanHint.Text = $scanResult.Notes[0] + $(if ($scanResult.Notes.Count -gt 1) { (" " + (T '(+{0} more, point here)' $($scanResult.Notes.Count - 1))) })
             $TxtCleanHint.ToolTip = $scanResult.Notes -join "`n"
         } else { $TxtCleanHint.ToolTip = $null }
     }
@@ -122,44 +122,44 @@ function Start-Clean {
 
     $hasDisk = @($ticked | Where-Object { $_.Action -eq 'vhdx' }).Count -gt 0
     if ($hasDisk -and (Get-Process -Name 'Docker Desktop', 'com.docker.backend' -ErrorAction SilentlyContinue)) {
-        Show-Message -Text "Docker Desktop is running, so the virtual disks are in use.`n`nClean the Docker items first, then quit Docker Desktop, scan again and compact the disks." -Title "Quit Docker Desktop First" -Icon Warning | Out-Null
+        Show-Message -Text (T 'Docker Desktop is running, so the virtual disks are in use.\n\nClean the Docker items first, then quit Docker Desktop, scan again and compact the disks.') -Title (T 'Quit Docker Desktop First') -Icon Warning | Out-Null
         return
     }
 
-    $text = "Clean $($ticked.Count) item(s)?`n`n"
+    $text = ((T 'Clean {0} item(s)?' $($ticked.Count)) + "`n`n")
     $text += (($ticked | Select-Object -First 12 | ForEach-Object { "- $($_.Name)  ($($_.SizeText))" }) -join "`n")
-    if ($ticked.Count -gt 12) { $text += "`n- and $($ticked.Count - 12) more" }
+    if ($ticked.Count -gt 12) { $text += ("`n" + (T '- and {0} more' $($ticked.Count - 12))) }
     $text += "`n`n" + $(switch ($Settings.DeleteMode) {
-        'smart'     { 'Caches are deleted for good. Project folders go to the Recycle Bin.' }
-        'recycle'   { 'Folders go to the Recycle Bin. Docker and pnpm items are deleted for good.' }
-        'permanent' { 'Everything is deleted for good and cannot be restored.' }
+        'smart'     { (T 'Caches are deleted for good. Project folders go to the Recycle Bin.') }
+        'recycle'   { (T 'Folders go to the Recycle Bin. Docker and pnpm items are deleted for good.') }
+        'permanent' { (T 'Everything is deleted for good and cannot be restored.') }
     })
     $check = @($ticked | Where-Object { $_.Level -eq 'Check first' -and $_.Action -ne 'vhdx' })
-    if ($check.Count -gt 0) { $text += "`n`nMarked `"Check first`", because it may hold something that exists only here:`n" + (($check | Select-Object -First 8 | ForEach-Object { "- $($_.Name)" }) -join "`n") }
-    if ($hasDisk) { $text += "`n`nCompacting a virtual disk stops WSL and everything that runs in it. Save your work there first. Windows asks for admin rights." }
-    $text += "`n`nClose your editors and running projects first. Folders in use are skipped."
-    if ((Show-Message -Text $text -Title "Confirm Cleanup" -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    if ($check.Count -gt 0) { $text += ("`n`n" + (T 'Marked "Check first", because it may hold something that exists only here:') + "`n") + (($check | Select-Object -First 8 | ForEach-Object { "- $($_.Name)" }) -join "`n") }
+    if ($hasDisk) { $text += ("`n`n" + (T 'Compacting a virtual disk stops WSL and everything that runs in it. Save your work there first. Windows asks for admin rights.')) }
+    $text += ("`n`n" + (T 'Close your editors and running projects first. Folders in use are skipped.'))
+    if ((Show-Message -Text $text -Title (T 'Confirm Cleanup') -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
     $CleanState.Job = [hashtable]::Synchronized(@{
-        Progress = New-Object WinsoftClean1.CleanProgress
-        Items = $ticked; DeleteMode = $Settings.DeleteMode; CompactWorker = $CompactWorkerCode
+        Progress = New-Object WinsoftClean2.CleanProgress
+        Items = $ticked; DeleteMode = $Settings.DeleteMode; CompactWorker = Get-WorkerCode $CompactWorkerCode
         Hwnd = (New-Object System.Windows.Interop.WindowInteropHelper $Window).Handle
         Keep = Get-ProtectedFolders
         System = [string[]]@(@($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432) | Where-Object { $_ })
     })
     $CleanState.Busy = 'clean'
-    $TxtCleanStatus.Text = 'Cleaning...'
-    $TxtCleanHint.Text = 'Stop finishes the current folder first.'
+    $TxtCleanStatus.Text = (T 'Cleaning...')
+    $TxtCleanHint.Text = (T 'Stop finishes the current folder first.')
     Update-CleanStatus
 
     Start-BackgroundJob -Script $CleanRunScript -Job $CleanState.Job -OnTick {
-        if ($CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = "Cleaning: $($CleanState.Job.Progress.Text)" }
+        if ($CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = (T 'Cleaning: {0}' $($CleanState.Job.Progress.Text)) }
     } -OnDone {
         param($runResult, $runError)
         $CleanState.Busy = ''
         if ($runError) {
             Update-CleanStatus
-            Show-Message -Text "The cleanup stopped:`n$runError" -Title "Cleanup" -Icon Error | Out-Null
+            Show-Message -Text (T 'The cleanup stopped:\n{0}' $runError) -Title (T 'Cleanup') -Icon Error | Out-Null
             return
         }
         $problems = New-Object System.Collections.Generic.List[string]
@@ -175,12 +175,12 @@ function Start-Clean {
         $CleanView.Refresh()
         Update-CleanStatus
         $cleanedCount = @($runResult.Report | Where-Object { $_.Ok }).Count
-        $summary = "Cleaned $cleanedCount item(s), $(Format-Bytes $runResult.Bytes)."
-        if ($runResult.Cancelled) { $summary = "Stopped. $summary" }
+        $summary = (T 'Cleaned {0} item(s), {1}.' $cleanedCount $(Format-Bytes $runResult.Bytes))
+        if ($runResult.Cancelled) { $summary = (T 'Stopped. {0}' $summary) }
         $TxtCleanStatus.Text = $summary
-        if ($Settings.DeleteMode -ne 'permanent') { $TxtCleanHint.Text = 'Empty the Recycle Bin to free the space of folders that were moved there.' }
+        if ($Settings.DeleteMode -ne 'permanent') { $TxtCleanHint.Text = (T 'Empty the Recycle Bin to free the space of folders that were moved there.') }
         if ($problems.Count -gt 0) {
-            Show-Message -Text ("$summary`n`nNot everything could be cleaned:`n" + (($problems | Select-Object -First 15) -join "`n")) -Title "Cleanup Finished" -Icon Warning | Out-Null
+            Show-Message -Text (((T '{0}\n\nNot everything could be cleaned:' $summary) + "`n") + (($problems | Select-Object -First 15) -join "`n")) -Title (T 'Cleanup Finished') -Icon Warning | Out-Null
         }
     }
 }
@@ -195,7 +195,7 @@ foreach ($tab in @($TabAll, $TabPackages, $TabProjects, $TabDocker, $TabEditors)
 
 $BtnCleanScan.Add_Click({
     if ($CleanState.Busy) {
-        if ($CleanState.Job.Progress) { $CleanState.Job.Progress.Cancel = $true; $BtnCleanScan.IsEnabled = $false; $BtnCleanScan.Content = 'Stopping...' }
+        if ($CleanState.Job.Progress) { $CleanState.Job.Progress.Cancel = $true; $BtnCleanScan.IsEnabled = $false; $BtnCleanScan.Content = (T 'Stopping...') }
         return
     }
     Start-CleanScan
@@ -223,7 +223,7 @@ $GridClean.Add_MouseDoubleClick({
 $Window.Add_Closing({
     param($sender, $e)
     if ($CleanState.Busy -ne 'clean') { if ($CleanState.Busy -and $CleanState.Job.Progress) { $CleanState.Job.Progress.Cancel = $true }; return }
-    $answer = Show-Message -Text "Cleaning is still running. Stop it and close Winsoft?" -Title "Still Cleaning" -Buttons YesNo -Icon Warning
+    $answer = Show-Message -Text (T 'Cleaning is still running. Stop it and close Winsoft?') -Title (T 'Still Cleaning') -Buttons YesNo -Icon Warning
     if ($answer -ne [System.Windows.MessageBoxResult]::Yes) { $e.Cancel = $true; return }
     $CleanState.Job.Progress.Cancel = $true
 })

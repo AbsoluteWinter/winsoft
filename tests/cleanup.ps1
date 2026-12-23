@@ -9,7 +9,7 @@ nothing outside it is touched. Docker, pnpm and WSL are not tested.
 #>
 param([string]$RepoRoot = $(if ($env:WINSOFT_REPO) { $env:WINSOFT_REPO } else { Split-Path -Parent $PSScriptRoot }))
 $ErrorActionPreference = 'Stop'
-foreach ($m in '10-Common', '12-Settings', '42-CleanTypes', '43-CleanRules', '44-CleanEngine', '46-GroupPolicy') {
+foreach ($m in '10-Common', '11-Text', '12-Settings', '42-CleanTypes', '43-CleanRules', '44-CleanEngine', '46-GroupPolicy') {
     . ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $RepoRoot "src\modules\$m.ps1"))))
 }
 
@@ -97,20 +97,20 @@ try {
     # Safety check
     $keep = [string[]]@($userHome, $redirect.APPDATA, $local, $code)
     $sys = [string[]]@($env:SystemRoot)
-    Assert ($null -ne [WinsoftClean1.Disk]::WhyUnsafe('C:\', $keep, $sys)) 'a drive root is refused'
-    Assert ($null -ne [WinsoftClean1.Disk]::WhyUnsafe($userHome, $keep, $sys)) 'the user profile is refused'
-    Assert ($null -ne [WinsoftClean1.Disk]::WhyUnsafe($root, $keep, $sys)) 'a parent of the user profile is refused'
-    Assert ($null -ne [WinsoftClean1.Disk]::WhyUnsafe("$env:SystemRoot\System32", $keep, $sys)) 'the Windows folder is refused'
-    Assert ($null -ne [WinsoftClean1.Disk]::WhyUnsafe('\\server\share\x', $keep, $sys)) 'a network folder is refused'
-    Assert ($null -eq [WinsoftClean1.Disk]::WhyUnsafe("$local\uv\cache", $keep, $sys)) 'a cache is accepted'
+    Assert ($null -ne [WinsoftClean2.Disk]::WhyUnsafe('C:\', $keep, $sys)) 'a drive root is refused'
+    Assert ($null -ne [WinsoftClean2.Disk]::WhyUnsafe($userHome, $keep, $sys)) 'the user profile is refused'
+    Assert ($null -ne [WinsoftClean2.Disk]::WhyUnsafe($root, $keep, $sys)) 'a parent of the user profile is refused'
+    Assert ($null -ne [WinsoftClean2.Disk]::WhyUnsafe("$env:SystemRoot\System32", $keep, $sys)) 'the Windows folder is refused'
+    Assert ($null -ne [WinsoftClean2.Disk]::WhyUnsafe('\\server\share\x', $keep, $sys)) 'a network folder is refused'
+    Assert ($null -eq [WinsoftClean2.Disk]::WhyUnsafe("$local\uv\cache", $keep, $sys)) 'a cache is accepted'
     if ($junction) {
         $null = New-Item -ItemType Junction -Path "$root\temp-link" -Target $userHome
-        Assert ($null -ne [WinsoftClean1.Disk]::WhyUnsafe("$root\temp-link", $keep, $sys)) 'a junction to the user profile is refused'
+        Assert ($null -ne [WinsoftClean2.Disk]::WhyUnsafe("$root\temp-link", $keep, $sys)) 'a junction to the user profile is refused'
     }
 
     # Clean for good, with a file held open in one project
     $lock = [IO.File]::Open("$code\old\target\debug\a", 'Open', 'Read', 'None')
-    $job = @{ Progress = New-Object WinsoftClean1.CleanProgress; Items = @($scan.Items | Where-Object { $_.Action -in 'contents', 'folder' }); DeleteMode = 'permanent'; Hwnd = [IntPtr]::Zero; Keep = $keep; System = $sys; CompactWorker = '' }
+    $job = @{ Progress = New-Object WinsoftClean2.CleanProgress; Items = @($scan.Items | Where-Object { $_.Action -in 'contents', 'folder' }); DeleteMode = 'permanent'; Hwnd = [IntPtr]::Zero; Keep = $keep; System = $sys; CompactWorker = '' }
     $run = & $CleanRunScript $job
     $lock.Dispose()
     foreach ($l in $run.Report) { if (-not $l.Ok) { "note  $($l.Item.Name): $($l.Text)" } }
@@ -170,7 +170,7 @@ finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     $env:PATH = $oldPath
     # Handles read-only files, long paths and junctions
-    if ('WinsoftClean1.Disk' -as [type]) { $null = [WinsoftClean1.Disk]::DeleteFolder($root) }
+    if ('WinsoftClean2.Disk' -as [type]) { $null = [WinsoftClean2.Disk]::DeleteFolder($root) }
 }
 if ($script:failures) { "$($script:failures) test(s) failed" } else { 'All tests passed' }
 $global:LASTEXITCODE = $script:failures

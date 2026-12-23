@@ -6,18 +6,18 @@ function Refresh-FilterDropdowns {
     $prevTag    = $CmbTag.SelectedItem
     $prevSource = $CmbSource.SelectedItem
 
-    $groups  = @("All groups") + @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique | Sort-Object)
-    $tags    = @("All tags") + @($Apps | ForEach-Object { $_.Tags } | Select-Object -Unique | Sort-Object)
-    $sources = @("All sources") + @($Apps | ForEach-Object { $_.ManagerLabel } | Select-Object -Unique | Sort-Object)
+    $groups  = @((T 'All groups')) + @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique | Sort-Object)
+    $tags    = @((T 'All tags')) + @($Apps | ForEach-Object { $_.Tags } | Select-Object -Unique | Sort-Object)
+    $sources = @((T 'All sources')) + @($Apps | ForEach-Object { $_.ManagerLabel } | Select-Object -Unique | Sort-Object)
 
     $CmbGroup.ItemsSource = $groups
-    $CmbGroup.SelectedItem = if ($groups -contains $prevGroup) { $prevGroup } else { "All groups" }
+    $CmbGroup.SelectedItem = if ($groups -contains $prevGroup) { $prevGroup } else { $groups[0] }
 
     $CmbTag.ItemsSource = $tags
-    $CmbTag.SelectedItem = if ($tags -contains $prevTag) { $prevTag } else { "All tags" }
+    $CmbTag.SelectedItem = if ($tags -contains $prevTag) { $prevTag } else { $tags[0] }
 
     $CmbSource.ItemsSource = $sources
-    $CmbSource.SelectedItem = if ($sources -contains $prevSource) { $prevSource } else { "All sources" }
+    $CmbSource.SelectedItem = if ($sources -contains $prevSource) { $prevSource } else { $sources[0] }
 }
 
 function Set-AppSort {
@@ -50,7 +50,7 @@ function Set-AppSort {
 $CollectionView = [System.Windows.Data.CollectionViewSource]::GetDefaultView($Apps)
 $CollectionView.GroupDescriptions.Add((New-Object System.Windows.Data.PropertyGroupDescription 'Group'))
 Set-AppSort
-[BatchInstallerV22.AppGroup]::SetAllExpanded($true)
+[BatchInstallerV23.AppGroup]::SetAllExpanded($true)
 $GridApps.ItemsSource = $CollectionView
 
 # Shared state for event handlers (no $Script: scope, which is the global scope under iex).
@@ -63,6 +63,7 @@ $State = @{
     SetupName       = $null
     SetupProcess    = $null
     SetupFile       = $null
+    Reopen          = $false
 }
 
 function Update-Status {
@@ -71,8 +72,8 @@ function Update-Status {
     $ticked         = @($Apps | Where-Object { $_.IsSelected })
     $installedCount = @($Apps | Where-Object { $_.InstallStatus -eq "Installed" }).Count
 
-    $TxtStatus.Text = "Showing $($visible.Count) of $($Apps.Count) apps  |  $installedCount installed  |  $($ticked.Count) ticked"
-    $BtnInstall.Content = if ($ticked.Count -eq 1) { "Install 1 app" } else { "Install $($ticked.Count) apps" }
+    $TxtStatus.Text = (T 'Showing {0} of {1} apps  |  {2} installed  |  {3} ticked' $($visible.Count) $($Apps.Count) $installedCount $($ticked.Count))
+    $BtnInstall.Content = if ($ticked.Count -eq 1) { (T 'Install 1 app') } else { (T 'Install {0} apps' $($ticked.Count)) }
     $BtnInstall.IsEnabled = ($ticked.Count -gt 0)
     $BtnExport.IsEnabled  = ($ticked.Count -gt 0)
     $PanelEmpty.Visibility = if ($visible.Count -eq 0) { 'Visible' } else { 'Collapsed' }
@@ -82,11 +83,11 @@ function Update-Status {
     $scoopCount = @($ticked | Where-Object { $_.ManagerLabel -eq 'Scoop' }).Count
     $paidCount  = @($ticked | Where-Object { $_.IsPaid }).Count
     $hintParts = New-Object System.Collections.Generic.List[string]
-    if ($chocoCount -gt 0) { $hintParts.Add("$chocoCount Chocolatey app(s) need one admin prompt") }
-    if ($scoopCount -gt 0) { $hintParts.Add("$scoopCount Scoop app(s) install for $env:USERNAME") }
-    if ($paidCount -gt 0)  { $hintParts.Add("$paidCount app(s) need a license") }
+    if ($chocoCount -gt 0) { $hintParts.Add((T '{0} Chocolatey app(s) need one admin prompt' $chocoCount)) }
+    if ($scoopCount -gt 0) { $hintParts.Add((T '{0} Scoop app(s) install for {1}' $scoopCount $env:USERNAME)) }
+    if ($paidCount -gt 0)  { $hintParts.Add((T '{0} app(s) need a license' $paidCount)) }
     $TxtSelectionHint.Text = if ($hintParts.Count -gt 0) { ($hintParts -join '  |  ') }
-                             else { "Tip: double-click a row or press Space to tick it. Ctrl+F jumps to search." }
+                             else { (T 'Tip: double-click a row or press Space to tick it. Ctrl+F jumps to search.') }
 
     # Group headers: how many of the shown apps are ticked, and the state of their tick box
     foreach ($viewGroup in @($CollectionView.Groups)) {
@@ -111,7 +112,7 @@ function Confirm-PaidApps {
     $paid = @($SelectedApps | Where-Object { $_.IsPaid })
     if ($paid.Count -eq 0) { return $true }
     $names = ($paid | ForEach-Object { "- $($_.Name)" }) -join "`n"
-    $answer = Show-Message -Text "These apps need a license (paid or trial software):`n`n$names`n`nMake sure this PC is covered before you $Action. Continue?" -Title "License Check" -Buttons YesNo -Icon Warning
+    $answer = Show-Message -Text (T 'These apps need a license (paid or trial software):\n\n{0}\n\nMake sure this PC is covered before you {1}. Continue?' $names $Action) -Title (T 'License Check') -Buttons YesNo -Icon Warning
     return ($answer -eq [System.Windows.MessageBoxResult]::Yes)
 }
 
@@ -121,17 +122,17 @@ function Set-ManagerChip {
     $conv = New-Object System.Windows.Media.BrushConverter
     if ($Busy) {
         $Dot.Fill = $conv.ConvertFromString('#F59E0B')
-        $StateText.Text = 'Installing...'
+        $StateText.Text = (T 'Installing...')
         $SetupButton.Visibility = 'Collapsed'
     }
     elseif ($Ready) {
         $Dot.Fill = $conv.ConvertFromString('#16A34A')
-        $StateText.Text = if ($Version) { "Ready ($Version)" } else { 'Ready' }
+        $StateText.Text = if ($Version) { (T 'Ready ({0})' $Version) } else { (T 'Ready') }
         $SetupButton.Visibility = 'Collapsed'
     }
     else {
         $Dot.Fill = $conv.ConvertFromString('#9CA3AF')
-        $StateText.Text = 'Not installed'
+        $StateText.Text = (T 'Not installed')
         $SetupButton.Visibility = 'Visible'
         $SetupButton.IsEnabled = ($null -eq $State.SetupProcess)
     }
@@ -172,36 +173,37 @@ function Start-ManagerSetup {
     param([ValidateSet('winget', 'choco', 'scoop')][string]$Which)
 
     if ($State.SetupProcess) {
-        Show-Message -Text "Another package manager is being installed. Please wait until that window closes." -Title "Setup In Progress" | Out-Null
+        Show-Message -Text (T 'Another package manager is being installed. Please wait until that window closes.') -Title (T 'Setup In Progress') | Out-Null
         return
     }
 
     switch ($Which) {
         'winget' {
-            $question = "Install winget (App Installer) for ${env:USERNAME}?`n`nA PowerShell window downloads it from Microsoft and installs it."
+            $question = (T 'Install winget (App Installer) for {0}?\n\nA PowerShell window downloads it from Microsoft and installs it.' ${env:USERNAME})
             $code = "$BootstrapWingetCode`r`n`$ok = Ensure-WingetInstalled"
             $elevate = $false
         }
         'choco' {
-            $question = "Install Chocolatey on this PC?`n`nA new administrator PowerShell window runs Chocolatey's official installer from community.chocolatey.org. Windows asks for admin rights first."
+            $question = (T 'Install Chocolatey on this PC?\n\nA new administrator PowerShell window runs Chocolatey''s official installer from community.chocolatey.org. Windows asks for admin rights first.')
             $code = "$BootstrapChocoCode`r`n`$ok = Ensure-ChocoInstalled"
             $elevate = -not $IsElevated
         }
         'scoop' {
-            $question = "Install Scoop for ${env:USERNAME}?`n`nA PowerShell window runs Scoop's official installer from get.scoop.sh. If this user's PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires."
+            $question = (T 'Install Scoop for {0}?\n\nA PowerShell window runs Scoop''s official installer from get.scoop.sh. If this user''s PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires.' ${env:USERNAME})
             if ($IsElevated) {
-                $question += "`n`nThis window runs as administrator, so Scoop is installed with -RunAsAdmin into the profile of the account that approved it. Scoop recommends a normal (not elevated) window instead."
+                $question += ("`n`n" + (T 'This window runs as administrator, so Scoop is installed with -RunAsAdmin into the profile of the account that approved it. Scoop recommends a normal (not elevated) window instead.'))
             }
             $code = "$BootstrapScoopCode`r`n`$ok = Ensure-ScoopInstalled"
             $elevate = $false
         }
     }
-    $answer = Show-Message -Text $question -Title "Install package manager" -Buttons YesNo -Icon Question
+    $answer = Show-Message -Text $question -Title (T 'Install package manager') -Buttons YesNo -Icon Question
     if ($answer -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
     # Close by itself when it worked; stay open on errors so they can be read
-    $code += "`r`nif (`$ok) { Write-Host 'Done. This window closes in 5 seconds.' -ForegroundColor Green; Start-Sleep -Seconds 5 }"
-    $code += "`r`nelse { Read-Host 'Setup did not finish. Press Enter to close this window' }"
+    $code += "`r`nif (`$ok) { Write-Host (T 'Done. This window closes in 5 seconds.') -ForegroundColor Green; Start-Sleep -Seconds 5 }"
+    $code += "`r`nelse { Read-Host (T 'Setup did not finish. Press Enter to close this window') }"
+    $code = (Get-TextCode $code) + $code
     $setupFile = Join-Path $env:TEMP ("BatchInstaller_setup_{0}_{1}.ps1" -f $Which, [guid]::NewGuid().ToString('N'))
     Set-Content -LiteralPath $setupFile -Value $code -Encoding UTF8
 
@@ -212,7 +214,7 @@ function Start-ManagerSetup {
     }
     catch {
         Remove-Item -LiteralPath $setupFile -Force -ErrorAction SilentlyContinue
-        Show-Message -Text "The setup window did not start:`n$($_.Exception.Message)" -Title "Setup Not Started" -Icon Warning | Out-Null
+        Show-Message -Text (T 'The setup window did not start:\n{0}' $($_.Exception.Message)) -Title (T 'Setup Not Started') -Icon Warning | Out-Null
         return
     }
 
@@ -246,7 +248,7 @@ function Start-InstalledAppsScan {
     if ($State.ScanRunspace -and -not $State.ScanAsyncResult.IsCompleted) { return }
 
     $BtnRefreshInstalled.IsEnabled = $false
-    $BtnRefreshInstalled.Content = "Checking..."
+    $BtnRefreshInstalled.Content = (T 'Checking...')
     foreach ($app in $Apps) {
         $app.InstallStatus = "Checking..."
         $app.StatusColor   = "#6B7280"
@@ -281,7 +283,7 @@ function Start-InstalledAppsScan {
         }
 
         $BtnRefreshInstalled.IsEnabled = $true
-        $BtnRefreshInstalled.Content = "Refresh status"
+        $BtnRefreshInstalled.Content = (T 'Refresh status')
         $CollectionView.Refresh()   # the status filter depends on the new values
         Update-Status
         Update-ManagerChips
@@ -298,7 +300,7 @@ function Invoke-PresetSelection {
 
     $skipInstalled = [bool]$ChkSkipInstalledPreset.IsChecked
     if ($skipInstalled -and @($Apps | Where-Object { $_.InstallStatus -eq "Checking..." }).Count -gt 0) {
-        Show-Message -Text "Still checking which apps are installed. Please try the preset again when the check finishes." -Title "Check In Progress" | Out-Null
+        Show-Message -Text (T 'Still checking which apps are installed. Please try the preset again when the check finishes.') -Title (T 'Check In Progress') | Out-Null
         return
     }
 
@@ -324,7 +326,7 @@ function Invoke-PresetSelection {
     Update-Status
 
     if ($matchedCount -eq 0 -and $skippedCount -gt 0) {
-        Show-Message -Text "All $skippedCount application(s) in the '$($preset.Label)' preset are already installed on this PC." -Title "Preset Already Installed" | Out-Null
+        Show-Message -Text (T 'All {0} application(s) in the ''{1}'' preset are already installed on this PC.' $skippedCount $(T $preset.Label)) -Title (T 'Preset Already Installed') | Out-Null
     }
 }
 
@@ -332,9 +334,9 @@ $chipStyle = $Window.FindResource('BtnChip')
 foreach ($preset in $PresetProfiles.Values) {
     $btn = New-Object System.Windows.Controls.Button
     $btn.Style   = $chipStyle
-    $btn.Content = "$($preset.Label)  ($($preset.Ids.Count))"
+    $btn.Content = "$(T $preset.Label)  ($($preset.Ids.Count))"
     $btn.Tag     = $preset.Key
-    $btn.ToolTip = "Tick the $($preset.Ids.Count) app(s) in this preset (replaces your current ticks)"
+    $btn.ToolTip = (T 'Tick the {0} app(s) in this preset (replaces your current ticks)' $($preset.Ids.Count))
     # $this is the clicked button, so no loop variable is captured
     $btn.Add_Click({ Invoke-PresetSelection -PresetKey ([string]$this.Tag) })
     [void]$PresetPanel.Children.Add($btn)
@@ -350,10 +352,10 @@ $CollectionView.Filter = {
     $selectedSource = [string]$CmbSource.SelectedItem
 
     if ($ChkSelectedOnly.IsChecked -and -not $item.IsSelected) { return $false }
-    if ($selectedGroup -and $selectedGroup -ne "All groups" -and $item.Group -ne $selectedGroup) { return $false }
-    if ($selectedTag -and $selectedTag -ne "All tags" -and ($item.Tags -notcontains $selectedTag)) { return $false }
-    if ($selectedStatus -and $selectedStatus -ne "All statuses" -and $item.InstallStatus -ne $selectedStatus) { return $false }
-    if ($selectedSource -and $selectedSource -ne "All sources" -and $item.ManagerLabel -ne $selectedSource) { return $false }
+    if ($CmbGroup.SelectedIndex -gt 0 -and $item.Group -ne $selectedGroup) { return $false }
+    if ($CmbTag.SelectedIndex -gt 0 -and ($item.Tags -notcontains $selectedTag)) { return $false }
+    if ($CmbStatus.SelectedIndex -gt 0 -and $item.StatusText -ne $selectedStatus) { return $false }
+    if ($CmbSource.SelectedIndex -gt 0 -and $item.ManagerLabel -ne $selectedSource) { return $false }
 
     if ($searchText) {
         $hit = ([string]$item.Name).ToLowerInvariant().Contains($searchText) -or

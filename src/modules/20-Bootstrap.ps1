@@ -1,7 +1,7 @@
 # ==============================================================================
 # Bootstrap.ps1 - find or install winget, Chocolatey and Scoop
 # Ensure-WingetInstalled is also copied, as text, into every generated install
-# script, so it must not call any other function from this project.
+# script, so it must not call any other function from this project except T, which is copied with it.
 # ==============================================================================
 
 function Ensure-WingetInstalled {
@@ -15,7 +15,7 @@ function Ensure-WingetInstalled {
     }
     if (Get-Command winget.exe -ErrorAction SilentlyContinue) { return $true }
 
-    Write-Host "[!] winget was not found on this system. Starting automatic installation..." -ForegroundColor Yellow
+    Write-Host (T '[!] winget was not found on this system. Starting automatic installation...') -ForegroundColor Yellow
 
     # 2. Fast path: register an already staged AppInstaller package
     try {
@@ -23,11 +23,11 @@ function Ensure-WingetInstalled {
         Start-Sleep -Seconds 2
         if (($env:PATH -split ';') -notcontains $appsDir) { $env:PATH += ";$appsDir" }
         if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
-            Write-Host "[+] winget registered successfully!" -ForegroundColor Green
+            Write-Host (T '[+] winget registered successfully!') -ForegroundColor Green
             return $true
         }
     } catch {
-        Write-Host "[*] AppInstaller not pre-staged. Downloading official dependencies and MSIX bundle..." -ForegroundColor Cyan
+        Write-Host (T '[*] AppInstaller not pre-staged. Downloading official dependencies and MSIX bundle...') -ForegroundColor Cyan
     }
 
     # 3. Full download and install
@@ -44,16 +44,16 @@ function Ensure-WingetInstalled {
             'AMD64' { 'x64' }
             default { 'x86' }
         }
-        Write-Host "    -> Architecture: $arch" -ForegroundColor Gray
+        Write-Host ("    " + (T '-> Architecture: {0}' $arch)) -ForegroundColor Gray
 
         # Latest release from GitHub. The API allows 60 unauthenticated calls per hour per
         # public IP, so a busy office can hit the limit; everything below has a fallback.
         $release = $null
         try {
-            Write-Host "    -> Fetching latest winget release from GitHub..." -ForegroundColor Gray
+            Write-Host ("    " + (T '-> Fetching latest winget release from GitHub...')) -ForegroundColor Gray
             $release = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/winget-cli/releases/latest" -UseBasicParsing -ErrorAction Stop
         } catch {
-            Write-Host "    -> GitHub API not available ($($_.Exception.Message)). Using fallbacks." -ForegroundColor Gray
+            Write-Host ("    " + (T '-> GitHub API not available ({0}). Using fallbacks.' $($_.Exception.Message))) -ForegroundColor Gray
         }
 
         # 3a. Dependencies: prefer the dependency zip that ships with the same release, so the
@@ -64,26 +64,26 @@ function Ensure-WingetInstalled {
             try {
                 $depZip = Join-Path $tempDir "Dependencies.zip"
                 $depDir = Join-Path $tempDir "Dependencies"
-                Write-Host "    -> Downloading release dependencies ($($depAsset.name))..." -ForegroundColor Gray
+                Write-Host ("    " + (T '-> Downloading release dependencies ({0})...' $($depAsset.name))) -ForegroundColor Gray
                 Invoke-WebRequest -Uri $depAsset.browser_download_url -OutFile $depZip -UseBasicParsing -ErrorAction Stop
                 Expand-Archive -Path $depZip -DestinationPath $depDir -Force
                 $depFiles = @(Get-ChildItem -Path $depDir -Recurse -Include *.appx, *.msix |
                     Where-Object { $_.FullName -match "(?i)[\\/_.]$arch[\\/_.]" })
             } catch {
-                Write-Host "    -> Dependency zip failed ($($_.Exception.Message)). Using fallback sources." -ForegroundColor Gray
+                Write-Host ("    " + (T '-> Dependency zip failed ({0}). Using fallback sources.' $($_.Exception.Message))) -ForegroundColor Gray
                 $depFiles = @()
             }
         }
         if ($depFiles.Count -eq 0) {
             # Fallback: VCLibs from Microsoft, UI.Xaml 2.8 from NuGet
             $vcLibsPath = Join-Path $tempDir "Microsoft.VCLibs.Desktop.appx"
-            Write-Host "    -> Downloading VCLibs Desktop Runtime ($arch)..." -ForegroundColor Gray
+            Write-Host ("    " + (T '-> Downloading VCLibs Desktop Runtime ({0})...' $arch)) -ForegroundColor Gray
             Invoke-WebRequest -Uri "https://aka.ms/Microsoft.VCLibs.$arch.14.00.Desktop.appx" -OutFile $vcLibsPath -UseBasicParsing -ErrorAction Stop
             $depFiles += Get-Item -LiteralPath $vcLibsPath
 
             $uiXamlZip     = Join-Path $tempDir "Microsoft.UI.Xaml.zip"
             $uiXamlExtract = Join-Path $tempDir "UIXaml"
-            Write-Host "    -> Downloading Microsoft.UI.Xaml 2.8..." -ForegroundColor Gray
+            Write-Host ("    " + (T '-> Downloading Microsoft.UI.Xaml 2.8...')) -ForegroundColor Gray
             Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.UI.Xaml/2.8.6" -OutFile $uiXamlZip -UseBasicParsing -ErrorAction Stop
             Expand-Archive -Path $uiXamlZip -DestinationPath $uiXamlExtract -Force
             $uiXamlAppx = Get-ChildItem -Path (Join-Path $uiXamlExtract "tools\AppX\$arch\Release") -Filter "*.appx" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -94,12 +94,12 @@ function Ensure-WingetInstalled {
         $bundleUrl = if ($release) { ($release.assets | Where-Object { $_.name -like "*.msixbundle" } | Select-Object -First 1).browser_download_url } else { $null }
         if ([string]::IsNullOrWhiteSpace($bundleUrl)) { $bundleUrl = "https://aka.ms/getwinget" }
         $bundlePath = Join-Path $tempDir "Microsoft.DesktopAppInstaller.msixbundle"
-        Write-Host "    -> Downloading App Installer bundle..." -ForegroundColor Gray
+        Write-Host ("    " + (T '-> Downloading App Installer bundle...')) -ForegroundColor Gray
         Invoke-WebRequest -Uri $bundleUrl -OutFile $bundlePath -UseBasicParsing -ErrorAction Stop
 
         # Add-AppxPackage refuses packages that are not validly signed, so a tampered download
         # fails here instead of being installed.
-        Write-Host "    -> Installing dependencies and App Installer..." -ForegroundColor Cyan
+        Write-Host ("    " + (T '-> Installing dependencies and App Installer...')) -ForegroundColor Cyan
         foreach ($dep in $depFiles) {
             try {
                 Add-AppxPackage -Path $dep.FullName -ErrorAction Stop
@@ -112,14 +112,14 @@ function Ensure-WingetInstalled {
 
         if (($env:PATH -split ';') -notcontains $appsDir) { $env:PATH += ";$appsDir" }
         if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
-            Write-Host "[+] winget installed successfully!" -ForegroundColor Green
+            Write-Host (T '[+] winget installed successfully!') -ForegroundColor Green
             return $true
         }
-        Write-Host "[X] App Installer was installed but winget.exe is still not found. Sign out and back in, then retry." -ForegroundColor Red
+        Write-Host (T '[X] App Installer was installed but winget.exe is still not found. Sign out and back in, then retry.') -ForegroundColor Red
         return $false
     } catch {
-        Write-Host "[X] Failed to install winget automatically: $($_.Exception.Message)" -ForegroundColor Red
-        Write-Host "    Please install 'App Installer' from the Microsoft Store manually." -ForegroundColor Yellow
+        Write-Host (T '[X] Failed to install winget automatically: {0}' $($_.Exception.Message)) -ForegroundColor Red
+        Write-Host ("    " + (T 'Please install ''App Installer'' from the Microsoft Store manually.')) -ForegroundColor Yellow
         return $false
     } finally {
         Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -183,10 +183,10 @@ function Ensure-ChocoInstalled {
     if (-not (Test-Path -LiteralPath $chocoExe) -and -not (Get-Command choco.exe -ErrorAction SilentlyContinue)) {
         $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         if (-not $isAdmin) {
-            Write-Host 'Chocolatey can only be installed from an administrator PowerShell.' -ForegroundColor Red
+            Write-Host (T 'Chocolatey can only be installed from an administrator PowerShell.') -ForegroundColor Red
             return $false
         }
-        Write-Host 'Chocolatey is not installed. Installing it from community.chocolatey.org ...' -ForegroundColor Yellow
+        Write-Host (T 'Chocolatey is not installed. Installing it from community.chocolatey.org ...') -ForegroundColor Yellow
         # Chocolatey's documented install command, run in a child process so the installer can never close this window
         $installCmd = "Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))"
         $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($installCmd))
@@ -196,10 +196,10 @@ function Ensure-ChocoInstalled {
         if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:ProgramData 'chocolatey' }
         $chocoExe = Join-Path $root 'bin\choco.exe'
         if (-not (Test-Path -LiteralPath $chocoExe)) {
-            Write-Host 'Chocolatey did not install. See the messages above.' -ForegroundColor Red
+            Write-Host (T 'Chocolatey did not install. See the messages above.') -ForegroundColor Red
             return $false
         }
-        Write-Host 'Chocolatey installed.' -ForegroundColor Green
+        Write-Host (T 'Chocolatey installed.') -ForegroundColor Green
     }
 
     $env:ChocolateyInstall = $root
@@ -220,7 +220,7 @@ function Ensure-ScoopInstalled {
     $shims = Join-Path $root 'shims'
 
     if (-not (Test-Path -LiteralPath (Join-Path $shims 'scoop.ps1')) -and -not (Get-Command scoop -ErrorAction SilentlyContinue)) {
-        Write-Host 'Scoop is not installed. Installing it for this user from get.scoop.sh ...' -ForegroundColor Yellow
+        Write-Host (T 'Scoop is not installed. Installing it for this user from get.scoop.sh ...') -ForegroundColor Yellow
 
         # Scoop's commands are PowerShell scripts, so later windows need local scripts allowed.
         # Scoop documents RemoteSigned for the current user. A company Group Policy can still override it.
@@ -229,17 +229,17 @@ function Ensure-ScoopInstalled {
         if (@('Restricted', 'AllSigned') -contains $cu -or ($cu -eq 'Undefined' -and @('Restricted', 'AllSigned', 'Undefined') -contains $lm)) {
             try { Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force -ErrorAction Stop } catch {}
             if ([string](Get-ExecutionPolicy -Scope CurrentUser) -eq 'RemoteSigned') {
-                Write-Host 'Set the PowerShell execution policy to RemoteSigned for this user, as Scoop needs.' -ForegroundColor Gray
+                Write-Host (T 'Set the PowerShell execution policy to RemoteSigned for this user, as Scoop needs.') -ForegroundColor Gray
             }
             else {
-                Write-Host 'Could not set the execution policy to RemoteSigned; scoop may not run in new windows.' -ForegroundColor Yellow
+                Write-Host (T 'Could not set the execution policy to RemoteSigned; scoop may not run in new windows.') -ForegroundColor Yellow
             }
         }
 
         $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         $tls = '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; '
         $installCmd = if ($isAdmin) {
-            Write-Host 'This window runs as administrator, so Scoop is installed with -RunAsAdmin.' -ForegroundColor Yellow
+            Write-Host (T 'This window runs as administrator, so Scoop is installed with -RunAsAdmin.') -ForegroundColor Yellow
             $tls + '& ([scriptblock]::Create((Invoke-RestMethod -Uri https://get.scoop.sh))) -RunAsAdmin'
         } else {
             $tls + 'Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression'
@@ -252,10 +252,10 @@ function Ensure-ScoopInstalled {
         if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:USERPROFILE 'scoop' }
         $shims = Join-Path $root 'shims'
         if (-not (Test-Path -LiteralPath (Join-Path $shims 'scoop.ps1'))) {
-            Write-Host 'Scoop did not install. See the messages above.' -ForegroundColor Red
+            Write-Host (T 'Scoop did not install. See the messages above.') -ForegroundColor Red
             return $false
         }
-        Write-Host 'Scoop installed.' -ForegroundColor Green
+        Write-Host (T 'Scoop installed.') -ForegroundColor Green
     }
 
     if (Test-Path -LiteralPath $shims) {

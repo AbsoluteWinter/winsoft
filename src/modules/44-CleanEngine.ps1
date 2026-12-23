@@ -8,10 +8,11 @@ $CleanScanScript = {
     # $Job also has: Rules, ProjectFolders, MinAgeDays
     param([hashtable]$Job)
     $ErrorActionPreference = 'Stop'
-    if (-not ('WinsoftClean1.Disk' -as [type])) { Add-Type -Language CSharp -TypeDefinition $Job.TypeCode }
+    if (-not ('WinsoftClean2.Disk' -as [type])) { Add-Type -Language CSharp -TypeDefinition $Job.TypeCode }
+    [WinsoftClean2.Lang]::Texts = $TextTable
     [Threading.Thread]::CurrentThread.Priority = 'BelowNormal'
     $progress = $Job.Progress
-    if ($null -eq $progress) { $progress = $Job.Progress = New-Object WinsoftClean1.CleanProgress }
+    if ($null -eq $progress) { $progress = $Job.Progress = New-Object WinsoftClean2.CleanProgress }
     $minBytes = 1MB
     $items  = New-Object System.Collections.Generic.List[object]
     $notes  = New-Object System.Collections.Generic.List[string]
@@ -19,7 +20,7 @@ $CleanScanScript = {
     function New-Item2 {
         param([string]$Name, [string]$Detail, [string]$Category, [string]$Action, [string]$Argument, [string[]]$Paths,
               [string]$Level, [string]$Note, [long]$Size, [bool]$SizeKnown = $true, [datetime]$LastUsed = [datetime]::MinValue, [bool]$Suggested)
-        $i = New-Object WinsoftClean1.CleanItem
+        $i = New-Object WinsoftClean2.CleanItem
         $i.Name = $Name; $i.Detail = $Detail; $i.Category = $Category; $i.Action = $Action; $i.Argument = $Argument; $i.Paths = $Paths
         $i.Level = $Level; $i.Note = $Note; $i.SizeKnown = $SizeKnown; $i.Size = $Size; $i.LastUsed = $LastUsed
         $i.Suggested = $Suggested; $i.IsSelected = $Suggested
@@ -29,7 +30,7 @@ $CleanScanScript = {
     # --- 1. Caches from the rules
     foreach ($rule in $Job.Rules) {
         if ($progress.Cancel) { break }
-        $progress.Text = $rule.Name
+        $progress.Text = T $rule.Name
         try {
             $base = [Environment]::ExpandEnvironmentVariables($rule.Path)
             $envValue = if ($rule.Env) { [Environment]::GetEnvironmentVariable($rule.Env) } else { $null }
@@ -38,7 +39,7 @@ $CleanScanScript = {
                 $base = ($envValue -split ';')[0].Trim('"')
                 if ($rule.EnvSub) { $base = Join-Path $base $rule.EnvSub }
             }
-            if (-not [IO.Path]::IsPathRooted($base) -or -not [WinsoftClean1.Disk]::IsDirectory($base)) { continue }
+            if (-not [IO.Path]::IsPathRooted($base) -or -not [WinsoftClean2.Disk]::IsDirectory($base)) { continue }
             $escaped = [Management.Automation.WildcardPattern]::Escape($base)
             if ($envValue -and $rule.Proof -and -not @($rule.Proof | Where-Object { Test-Path -Path (Join-Path $escaped $_) }).Count) { continue }
 
@@ -53,19 +54,19 @@ $CleanScanScript = {
             foreach ($set in $sets) {
                 $bytes = [long]0; $newest = [datetime]::MinValue
                 foreach ($p in $set) {
-                    $info = [WinsoftClean1.Disk]::Measure($p, $progress)
+                    $info = [WinsoftClean2.Disk]::Measure($p, $progress)
                     $bytes += $info.Bytes
                     if ($info.Newest -gt $newest) { $newest = $info.Newest }
                 }
                 if ($bytes -lt $minBytes) { continue }
-                $name = $rule.Name
+                $name = T $rule.Name
                 if ($rule.Each) {
                     $leaf = $set[0].Substring($base.TrimEnd('\').Length + 1) -replace '^hub\\(models|datasets|spaces)--', '' -replace '--', '/' -replace '\\', '/'
                     $name = "$name`: $leaf"
                 }
                 # One row per folder is removed whole; otherwise the folders stay and only get emptied
                 New-Item2 -Name $name -Detail $(if ($rule.Each) { $set[0] } else { $base }) -Category $rule.Category `
-                    -Action $(if ($rule.Each) { 'folder' } else { 'contents' }) -Paths $set -Level $rule.Level -Note $rule.Note `
+                    -Action $(if ($rule.Each) { 'folder' } else { 'contents' }) -Paths $set -Level $rule.Level -Note (T $rule.Note) `
                     -Size $bytes -LastUsed $newest -Suggested ($rule.Level -eq 'Automatic')
             }
         }
@@ -77,13 +78,13 @@ $CleanScanScript = {
         $pnpm = Get-Command pnpm.exe, pnpm.cmd -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($pnpm -and -not $progress.Cancel) {
             $progress.Text = 'pnpm store'
-            $r = [WinsoftClean1.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $pnpm.Name, 'store', 'path'), 20000)
+            $r = [WinsoftClean2.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $pnpm.Name, 'store', 'path'), 20000)
             $store = ($r.Out -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
-            if ($r.Code -eq 0 -and $store -and [WinsoftClean1.Disk]::IsDirectory($store.Trim())) {
-                $info = [WinsoftClean1.Disk]::Measure($store.Trim(), $progress)
+            if ($r.Code -eq 0 -and $store -and [WinsoftClean2.Disk]::IsDirectory($store.Trim())) {
+                $info = [WinsoftClean2.Disk]::Measure($store.Trim(), $progress)
                 if ($info.Bytes -ge $minBytes) {
-                    New-Item2 -Name 'pnpm store (unused packages)' -Detail $store.Trim() -Category 'Package caches' -Action 'pnpm' -Argument $pnpm.Name -Level 'Automatic' `
-                        -Note 'Runs "pnpm store prune", which removes only packages that no project uses.' -Size $info.Bytes -SizeKnown $false -LastUsed $info.Newest -Suggested $true
+                    New-Item2 -Name (T 'pnpm store (unused packages)') -Detail $store.Trim() -Category 'Package caches' -Action 'pnpm' -Argument $pnpm.Name -Level 'Automatic' `
+                        -Note (T 'Runs "pnpm store prune", which removes only packages that no project uses.') -Size $info.Bytes -SizeKnown $false -LastUsed $info.Newest -Suggested $true
                 }
             }
         }
@@ -91,7 +92,7 @@ $CleanScanScript = {
 
     # --- 2. Projects
     $git = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    $walker = New-Object WinsoftClean1.ProjectWalker
+    $walker = New-Object WinsoftClean2.ProjectWalker
     $seenRoots = @()
     foreach ($root in @($Job.ProjectFolders | Where-Object { $_ } | Sort-Object Length)) {
         if ($progress.Cancel) { break }
@@ -99,8 +100,8 @@ $CleanScanScript = {
         # A folder inside another chosen folder is already covered
         if (@($seenRoots | Where-Object { $r.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
         $seenRoots += $r
-        if ([WinsoftClean1.Disk]::IsDirectory($root)) { $walker.Walk($root, $progress) }
-        else { $notes.Add("Project folder not found: $root") }
+        if ([WinsoftClean2.Disk]::IsDirectory($root)) { $walker.Walk($root, $progress) }
+        else { $notes.Add((T 'Project folder not found: {0}' $root)) }
     }
 
     foreach ($group in @($walker.Found | Group-Object -Property Project, Kind)) {
@@ -121,13 +122,13 @@ $CleanScanScript = {
                         $batch = @($found[$i..([Math]::Min($i + 39, $found.Count - 1))])
                         $rel = [string[]]@($batch | ForEach-Object { $_.Path.Substring($project.TrimEnd('\').Length + 1).Replace('\', '/') })
                         $gitArgs = @('-C', $project, '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false')
-                        $tracked = [WinsoftClean1.Tool]::Run($git.Source, [string[]]($gitArgs + @('--literal-pathspecs', 'ls-files', '--') + $rel), 60000)
+                        $tracked = [WinsoftClean2.Tool]::Run($git.Source, [string[]]($gitArgs + @('--literal-pathspecs', 'ls-files', '--') + $rel), 60000)
                         if ($tracked.Code -ne 0) { $verified = $false; $keepList += $batch; continue }
                         $trackedLines = @($tracked.Out -split "`n" | Where-Object { $_ })
                         $ignored = @()
                         if ($first.NeedsGit) {
                             # check-ignore takes plain paths and refuses --literal-pathspecs
-                            $ig = [WinsoftClean1.Tool]::Run($git.Source, [string[]]($gitArgs + @('check-ignore', '--') + $rel), 60000)
+                            $ig = [WinsoftClean2.Tool]::Run($git.Source, [string[]]($gitArgs + @('check-ignore', '--') + $rel), 60000)
                             if ($ig.Code -gt 1) { $verified = $false }
                             $ignored = @($ig.Out -split "`n" | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('/') })
                         }
@@ -148,26 +149,26 @@ $CleanScanScript = {
             if ($found.Count -eq 0) { continue }
 
             $bytes = [long]0
-            foreach ($a in $found) { $bytes += [WinsoftClean1.Disk]::Measure($a.Path, $progress).Bytes }
+            foreach ($a in $found) { $bytes += [WinsoftClean2.Disk]::Measure($a.Path, $progress).Bytes }
             if ($bytes -lt $minBytes) { continue }
             $last = [datetime]::MinValue
             if ($walker.Newest.ContainsKey($project)) { $last = $walker.Newest[$project] }
 
-            $level = 'Automatic'; $note = 'Made again the next time you build or run the project.'
+            $level = 'Automatic'; $note = (T 'Made again the next time you build or run the project.')
             switch ($first.Kind) {
-                'node_modules' { $level = 'Reinstall'; $note = 'Run "npm install" (or pnpm, yarn, bun) in the project before you use it again.' }
+                'node_modules' { $level = 'Reinstall'; $note = (T 'Run "npm install" (or pnpm, yarn, bun) in the project before you use it again.') }
                 'Python environment' {
-                    $level = 'Reinstall'; $note = 'Create it again with "uv sync" or "pip install" before you use the project. Scheduled scripts that use this environment stop working until then.'
-                    if (@($found | Where-Object { -not $_.HasManifest }).Count) { $level = 'Check first'; $note = 'No requirements file or pyproject.toml next to it, so the list of installed packages exists only here.' }
+                    $level = 'Reinstall'; $note = (T 'Create it again with "uv sync" or "pip install" before you use the project. Scheduled scripts that use this environment stop working until then.')
+                    if (@($found | Where-Object { -not $_.HasManifest }).Count) { $level = 'Check first'; $note = (T 'No requirements file or pyproject.toml next to it, so the list of installed packages exists only here.') }
                 }
-                'Build output' { $level = 'Check first'; $note = 'Git ignores it, so it looks generated. Make sure nothing in it was made by hand or is being served.' }
-                '.NET build (bin, obj)' { $level = 'Check first'; $note = 'Git ignores it. Make sure no program is run from the bin folder.' }
-                'Unfinished cleanup' { $note = 'Left by an earlier cleanup that was interrupted.' }
+                'Build output' { $level = 'Check first'; $note = (T 'Git ignores it, so it looks generated. Make sure nothing in it was made by hand or is being served.') }
+                '.NET build (bin, obj)' { $level = 'Check first'; $note = (T 'Git ignores it. Make sure no program is run from the bin folder.') }
+                'Unfinished cleanup' { $note = (T 'Left by an earlier cleanup that was interrupted.') }
             }
-            if (-not $verified) { $level = 'Check first'; $note += ' Git could not confirm that no tracked file is inside.' }
+            if (-not $verified) { $level = 'Check first'; $note += (" " + (T 'Git could not confirm that no tracked file is inside.')) }
             $old = ($last -eq [datetime]::MinValue) -or (([datetime]::UtcNow - $last).TotalDays -ge $Job.MinAgeDays)
-            $detail = if ($found.Count -eq 1) { $found[0].Path } else { "$($found.Count) folders in $project" }
-            New-Item2 -Name ("{0}: {1}" -f (Split-Path -Leaf $project), $first.Kind) -Detail $detail -Category 'Projects' -Action 'folder' `
+            $detail = if ($found.Count -eq 1) { $found[0].Path } else { (T '{0} folders in {1}' $($found.Count) $project) }
+            New-Item2 -Name ("{0}: {1}" -f (Split-Path -Leaf $project), (T $first.Kind)) -Detail $detail -Category 'Projects' -Action 'folder' `
                 -Paths ([string[]]@($found | ForEach-Object { $_.Path })) -Level $level -Note $note -Size $bytes -LastUsed $last -Suggested ($level -eq 'Automatic' -and $old)
         }
         catch { $notes.Add("$project`: $($_.Exception.Message)") }
@@ -187,20 +188,20 @@ $CleanScanScript = {
             # Only the engine on this PC: a context can also point at a server
             $dockerHost = $env:DOCKER_HOST
             if (-not $dockerHost) {
-                $ctx = [WinsoftClean1.Tool]::Run($docker.Source, [string[]]@('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'), 15000)
+                $ctx = [WinsoftClean2.Tool]::Run($docker.Source, [string[]]@('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'), 15000)
                 $dockerHost = $ctx.Out.Trim()
             }
-            if ($dockerHost -notlike 'npipe:*') { if ($dockerHost) { $notes.Add("Docker was skipped: it is connected to $dockerHost, not to this PC.") } }
+            if ($dockerHost -notlike 'npipe:*') { if ($dockerHost) { $notes.Add((T 'Docker was skipped: it is connected to {0}, not to this PC.' $dockerHost)) } }
             else {
-                $df = [WinsoftClean1.Tool]::Run($docker.Source, [string[]]@('-H', $dockerHost, 'system', 'df', '--format', '{{.Type}}|{{.Reclaimable}}'), 60000)
-                if ($df.Code -ne 0) { $notes.Add('Docker is installed but not running. Start Docker Desktop and scan again to include images and build cache.') }
+                $df = [WinsoftClean2.Tool]::Run($docker.Source, [string[]]@('-H', $dockerHost, 'system', 'df', '--format', '{{.Type}}|{{.Reclaimable}}'), 60000)
+                if ($df.Code -ne 0) { $notes.Add((T 'Docker is installed but not running. Start Docker Desktop and scan again to include images and build cache.')) }
                 else {
                     $free = @{}
                     foreach ($l in ($df.Out -split "`n")) { $p = $l -split '\|'; if ($p.Count -eq 2) { $free[$p[0]] = ConvertFrom-DockerSize $p[1] } }
                     $rows = @(
-                        @('Build Cache', 'Docker build cache', 'builder prune', 'Automatic', 'The next image build is slower.'),
-                        @('Images', 'Docker images without a container', 'image prune', 'Reinstall', 'Images that no container uses. Pull or build them again when needed; images you built yourself and never pushed are lost.'),
-                        @('Containers', 'Stopped Docker containers', 'container prune', 'Check first', 'Files written inside a stopped container are lost. Volumes are kept.')
+                        @('Build Cache', (T 'Docker build cache'), 'builder prune', 'Automatic', (T 'The next image build is slower.')),
+                        @('Images', (T 'Docker images without a container'), 'image prune', 'Reinstall', (T 'Images that no container uses. Pull or build them again when needed; images you built yourself and never pushed are lost.')),
+                        @('Containers', (T 'Stopped Docker containers'), 'container prune', 'Check first', (T 'Files written inside a stopped container are lost. Volumes are kept.'))
                     )
                     foreach ($row in $rows) {
                         if ($free[$row[0]] -lt $minBytes) { continue }
@@ -219,7 +220,7 @@ $CleanScanScript = {
             $v = Get-ItemProperty -LiteralPath $key.PSPath
             if (-not $v.DistributionName -or -not $v.BasePath -or $v.DistributionName -like 'docker-desktop*') { continue }
             $file = if ($v.PSObject.Properties['VhdFileName'] -and $v.VhdFileName) { $v.VhdFileName } else { 'ext4.vhdx' }
-            $disks.Add(@("WSL disk: $($v.DistributionName)", (Join-Path ($v.BasePath -replace '^\\\\\?\\', '') $file), $v.DistributionName))
+            $disks.Add(@((T 'WSL disk: {0}' $($v.DistributionName)), (Join-Path ($v.BasePath -replace '^\\\\\?\\', '') $file), $v.DistributionName))
         }
         $dockerRoots = @((Join-Path $env:LOCALAPPDATA 'Docker\wsl'))
         $store = Join-Path $env:APPDATA 'Docker\settings-store.json'
@@ -228,15 +229,15 @@ $CleanScanScript = {
             if ($custom -and $custom.Value) { $dockerRoots += [string]$custom.Value }
         }
         foreach ($d in $dockerRoots) {
-            foreach ($f in @('disk\docker_data.vhdx', 'data\ext4.vhdx')) { $disks.Add(@('Docker Desktop disk', (Join-Path $d $f), '')) }
+            foreach ($f in @('disk\docker_data.vhdx', 'data\ext4.vhdx')) { $disks.Add(@((T 'Docker Desktop disk'), (Join-Path $d $f), '')) }
         }
         foreach ($d in $disks) {
             if (-not [IO.File]::Exists($d[1])) { continue }
             $size = ([IO.FileInfo]$d[1]).Length
             if ($size -lt 1GB) { continue }
-            if ($d[1] -notmatch '^[\x20-\x7E]+$') { $notes.Add("$($d[0]) cannot be compacted here: its path has characters diskpart may not read ($($d[1]))."); continue }
+            if ($d[1] -notmatch '^[\x20-\x7E]+$') { $notes.Add((T '{0} cannot be compacted here: its path has characters diskpart may not read ({1}).' $($d[0]) $($d[1]))); continue }
             New-Item2 -Name $d[0] -Detail $d[1] -Category 'Docker and WSL' -Action 'vhdx' -Argument $d[2] -Paths @($d[1]) -Level 'Check first' `
-                -Note 'Gives space that Linux no longer uses back to Windows. No files are deleted. Stops WSL and everything running in it, needs an admin prompt, and can take several minutes. Clean inside Linux or Docker first.' `
+                -Note (T 'Gives space that Linux no longer uses back to Windows. No files are deleted. Stops WSL and everything running in it, needs an admin prompt, and can take several minutes. Clean inside Linux or Docker first.') `
                 -Size $size -SizeKnown $false
         }
     } catch { $notes.Add("WSL: $($_.Exception.Message)") }
@@ -247,11 +248,11 @@ $CleanScanScript = {
 # Runs elevated. diskpart is the only built-in tool that compacts a virtual disk on every edition.
 $CompactWorkerCode = @'
 param([string]$ListPath)
-$host.UI.RawUI.WindowTitle = 'Compact virtual disks - Winsoft'
+$host.UI.RawUI.WindowTitle = (T 'Compact virtual disks - Winsoft')
 $parsed = Get-Content -LiteralPath $ListPath -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($vhd in @($parsed)) {
     if ($vhd -notmatch '^[A-Za-z]:\\[^"<>|?*]+\.vhdx$' -or -not (Test-Path -LiteralPath $vhd)) { continue }
-    Write-Host ('Compacting {0} ...' -f $vhd) -ForegroundColor Yellow
+    Write-Host ((T 'Compacting {0} ...') -f $vhd) -ForegroundColor Yellow
     $s = Join-Path $env:TEMP ('winsoft_diskpart_{0}.txt' -f [guid]::NewGuid().ToString('N'))
     try {
         Set-Content -LiteralPath $s -Encoding Ascii -Value @("select vdisk file=`"$vhd`"", 'attach vdisk readonly', 'compact vdisk', 'detach vdisk')
@@ -288,15 +289,15 @@ $CleanRunScript = {
                     $dockerHost, $verb = $item.Argument -split '\|'
                     $toolArgs = @('-H', $dockerHost) + ($verb -split ' ') + @('--force')
                     if ($verb -ne 'container prune') { $toolArgs += '--all' }
-                    $r = [WinsoftClean1.Tool]::Run((Get-Command docker.exe).Source, [string[]]$toolArgs, 1800000)
+                    $r = [WinsoftClean2.Tool]::Run((Get-Command docker.exe).Source, [string[]]$toolArgs, 1800000)
                 }
-                else { $r = [WinsoftClean1.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $item.Argument, 'store', 'prune'), 1800000) }
+                else { $r = [WinsoftClean2.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $item.Argument, 'store', 'prune'), 1800000) }
                 if ($r.Code -eq 0) {
                     $freed = if ($item.SizeKnown) { $item.Size } else { [long]0 }
                     $total += $freed
-                    Add-Report $item 'Cleaned' $freed $true
+                    Add-Report $item (T 'Cleaned') $freed $true
                 }
-                else { Add-Report $item $(if ($r.TimedOut) { 'Stopped after 30 minutes' } else { "Failed (exit $($r.Code))" }) 0 $false }
+                else { Add-Report $item $(if ($r.TimedOut) { (T 'Stopped after 30 minutes') } else { (T 'Failed (exit {0})' $($r.Code)) }) 0 $false }
                 continue
             }
 
@@ -304,23 +305,23 @@ $CleanRunScript = {
             $bytes = [long]0; $failed = 0; $why = $null
             foreach ($path in $item.Paths) {
                 if ($progress.Cancel) { break }
-                if (-not [WinsoftClean1.Disk]::Exists($path)) { continue }
+                if (-not [WinsoftClean2.Disk]::Exists($path)) { continue }
                 # Checked again here, right before deleting: the scan may be old by now
-                $unsafe = [WinsoftClean1.Disk]::WhyUnsafe($path, [string[]]$Job.Keep, [string[]]$Job.System)
+                $unsafe = [WinsoftClean2.Disk]::WhyUnsafe($path, [string[]]$Job.Keep, [string[]]$Job.System)
                 if ($unsafe) { $failed++; if (-not $why) { $why = $unsafe }; continue }
-                $r = if ($item.Action -eq 'contents') { [WinsoftClean1.Disk]::ClearFolder($path, $recycle, $Job.Hwnd, $progress) }
-                     elseif ($recycle) { [WinsoftClean1.Disk]::RecycleFolder($path, $Job.Hwnd, $progress) }
-                     else { [WinsoftClean1.Disk]::DeleteFolder($path) }
+                $r = if ($item.Action -eq 'contents') { [WinsoftClean2.Disk]::ClearFolder($path, $recycle, $Job.Hwnd, $progress) }
+                     elseif ($recycle) { [WinsoftClean2.Disk]::RecycleFolder($path, $Job.Hwnd, $progress) }
+                     else { [WinsoftClean2.Disk]::DeleteFolder($path) }
                 $bytes += $r.Bytes; $failed += $r.Failed
                 if (-not $why) { $why = $r.Error }
             }
             $total += $bytes
-            $done = if ($recycle) { 'In Recycle Bin' } else { 'Cleaned' }
-            if ($failed -eq 0) { Add-Report $item $(if ($progress.Cancel) { 'Stopped' } else { $done }) $bytes $true }
-            elseif ($bytes -gt 0) { Add-Report $item "Partly cleaned, $failed skipped. $why" $bytes $false }
-            else { Add-Report $item "Not cleaned. $why" 0 $false }
+            $done = if ($recycle) { (T 'In Recycle Bin') } else { (T 'Cleaned') }
+            if ($failed -eq 0) { Add-Report $item $(if ($progress.Cancel) { (T 'Stopped') } else { $done }) $bytes $true }
+            elseif ($bytes -gt 0) { Add-Report $item (T 'Partly cleaned, {0} skipped. {1}' $failed $why) $bytes $false }
+            else { Add-Report $item (T 'Not cleaned. {0}' $why) 0 $false }
         }
-        catch { Add-Report $item "Failed: $($_.Exception.Message)" 0 $false }
+        catch { Add-Report $item (T 'Failed: {0}' $($_.Exception.Message)) 0 $false }
     }
 
     # Virtual disks last, so space freed inside them above can be given back too
@@ -332,11 +333,11 @@ $CleanRunScript = {
             foreach ($v in $vhds) {
                 if (-not $v.Argument) { continue }
                 # Tell the disk which blocks are free; without this, compacting finds little
-                $progress.Text = "$($v.Name): marking free space"
-                $null = [WinsoftClean1.Tool]::Run($wsl, [string[]]@('-d', $v.Argument, '-u', 'root', '--', 'fstrim', '-a'), 300000)
+                $progress.Text = (T '{0}: marking free space' $($v.Name))
+                $null = [WinsoftClean2.Tool]::Run($wsl, [string[]]@('-d', $v.Argument, '-u', 'root', '--', 'fstrim', '-a'), 300000)
             }
-            $progress.Text = 'Stopping WSL'
-            $null = [WinsoftClean1.Tool]::Run($wsl, [string[]]@('--shutdown'), 60000)
+            $progress.Text = (T 'Stopping WSL')
+            $null = [WinsoftClean2.Tool]::Run($wsl, [string[]]@('--shutdown'), 60000)
             Start-Sleep -Seconds 8     # WSL lets go of its disks a few seconds after the shutdown
             $id = [guid]::NewGuid().ToString('N')
             $listFile = Join-Path $env:TEMP "winsoft_vhd_$id.json"
@@ -345,15 +346,15 @@ $CleanRunScript = {
             Set-Content -LiteralPath $workerFile -Value $Job.CompactWorker -Encoding UTF8
             $before = @{}
             foreach ($v in $vhds) { $before[$v.Paths[0]] = ([IO.FileInfo]$v.Paths[0]).Length }
-            $progress.Text = 'Compacting virtual disks (see the administrator window)'
+            $progress.Text = (T 'Compacting virtual disks (see the administrator window)')
             Start-Process powershell.exe -Verb RunAs -Wait -ErrorAction Stop -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$workerFile`"", '-ListPath', "`"$listFile`"")
             foreach ($v in $vhds) {
                 $freed = $before[$v.Paths[0]] - ([IO.FileInfo]$v.Paths[0]).Length
-                if ($freed -gt 0) { $total += $freed; Add-Report $v 'Compacted' $freed $true }
-                else { Add-Report $v 'No space to give back, or the disk was in use' 0 $false }
+                if ($freed -gt 0) { $total += $freed; Add-Report $v (T 'Compacted') $freed $true }
+                else { Add-Report $v (T 'No space to give back, or the disk was in use') 0 $false }
             }
         }
-        catch { foreach ($v in $vhds) { Add-Report $v "Not compacted: $($_.Exception.Message)" 0 $false } }
+        catch { foreach ($v in $vhds) { Add-Report $v (T 'Not compacted: {0}' $($_.Exception.Message)) 0 $false } }
         finally { foreach ($f in @($listFile, $workerFile)) { if ($f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } }
     }
     return [PSCustomObject]@{ Report = $report.ToArray(); Bytes = $total; Cancelled = $progress.Cancel }

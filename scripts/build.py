@@ -13,6 +13,7 @@ Two placeholder lines in the modules are replaced:
 
     #{EmbeddedCatalogJson}  -> $EmbeddedCatalogJson = @' <src/catalog.json> '@
     #{MainWindowXaml}       -> [xml]$XAML = @" <src/ui/MainWindow.xaml> "@
+    #{EmbeddedTexts}        -> $EmbeddedTextsJson = @' <src/lang/*.json, as ASCII> '@
 
 It also writes UniGetUI bundles (open them in UniGetUI > Package Bundles):
 
@@ -50,6 +51,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,6 +63,7 @@ HEADER = SRC / "header.ps1"
 MODULES_DIR = SRC / "modules"
 CATALOG = SRC / "catalog.json"
 XAML = SRC / "ui" / "MainWindow.xaml"
+LANG_DIR = SRC / "lang"
 OUTPUT = REPO_ROOT / "build" / "winsoft.ps1"
 BUNDLES_DIR = REPO_ROOT / "build" / "unigetui"
 
@@ -73,6 +77,19 @@ UNIGETUI_INCOMPAT_INFO = (
 
 CATALOG_MARK = "#{EmbeddedCatalogJson}"
 XAML_MARK = "#{MainWindowXaml}"
+TEXTS_MARK = "#{EmbeddedTexts}"
+
+# Where the texts to translate are found in src/modules
+PS_TEXT_RE = re.compile(
+    r"\bT '((?:[^']|'')+)'"  # T 'text'
+    r"|\bAdd-(?:Row|Section) '((?:[^']|'')+)'"  # labels on the This PC page
+)
+CS_TEXT_RE = re.compile(r'Lang\.T\("((?:[^"\\]|\\.)+)"|\ba\.Kind = "([^"]+)"')
+# Tables whose fields are translated where they are shown
+TABLE_MODULES = ("43-CleanRules.ps1", "49-Tweaks.ps1")
+TABLE_TEXT_RE = re.compile(r"\b(?:Name|Note|Section|Level) = '((?:[^']|'')+)'")
+XAML_TEXT_ATTRS = ("Text", "Content", "ToolTip", "Header")
+FIELD_RE = re.compile(r"\{(\d+)[^{}]*\}")
 WRAP_OPEN = "$BatchInstallerMain = {"
 WRAP_CLOSE = ["}", "", "& $BatchInstallerMain -CatalogPath $CatalogPath -ValidateCatalog:([bool]$ValidateCatalog)"]
 
@@ -369,6 +386,92 @@ def replace_mark(parts: list[tuple[Path, list[str]]], mark: str, block: list[str
     parts[i][1][j : j + 1] = block
 
 
+def find_texts(catalog: dict[str, Any]) -> dict[str, str]:
+    """Collect every text that is shown to the user.
+
+    Parameters
+    ----------
+    catalog : dict
+        Validated catalog (groups, notes and preset labels are translated too).
+
+    Returns
+    -------
+    dict
+        English text -> where it was first found.
+    """
+    found: dict[str, str] = {}
+    for path in sorted(MODULES_DIR.glob("*.ps1")):
+        # Comment lines may show an example call
+        code = "\n".join("" if line.lstrip().startswith("#") else line for line in read_lines(path))
+        where = rel(path)
+        # Inside a single-quoted line of 30-ScriptGen.ps1 the quotes are doubled: (T ''text'')
+        for m in re.finditer(r"\(T ''([^']+)''\)", code):
+            found.setdefault(m[1], where)
+        for m in PS_TEXT_RE.finditer(code.replace("(T ''", "(T_ ''")):
+            found.setdefault((m[1] or m[2]).replace("''", "'"), where)
+        for m in CS_TEXT_RE.finditer(code):
+            found.setdefault(m[1] or m[2], where)
+        if path.name in TABLE_MODULES:
+            for m in TABLE_TEXT_RE.finditer(code):
+                found.setdefault(m[1].replace("''", "'"), where)
+    for node in ET.parse(XAML).iter():
+        for attr in XAML_TEXT_ATTRS:
+            text = node.get(attr, "")
+            if re.search(r"[A-Za-z]{2}", text) and not text.startswith("{") and "$Script" not in text:
+                found.setdefault(text, rel(XAML))
+    for app in catalog["apps"]:
+        for key in ("group", "note"):
+            if app.get(key):
+                found.setdefault(app[key], f"{rel(CATALOG)} ({app['id']})")
+    for preset in catalog.get("presets", []):
+        found.setdefault(preset.get("label") or preset["key"], f"{rel(CATALOG)} (preset)")
+    return found
+
+
+def load_texts(catalog: dict[str, Any]) -> dict[str, list[str]]:
+    """Read and check the translations in src/lang.
+
+    Parameters
+    ----------
+    catalog : dict
+        Validated catalog.
+
+    Returns
+    -------
+    dict
+        Language code -> flat list: text, translation, text, translation, ...
+
+    Raises
+    ------
+    BuildError
+        When a text has no translation, or a translation uses other ``{0}`` fields.
+    """
+    needed = find_texts(catalog)
+    result: dict[str, list[str]] = {}
+    errors: list[str] = []
+    for path in sorted(LANG_DIR.glob("*.json")):
+        pairs = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=list)
+        texts: dict[str, str] = {}
+        for key, value in pairs:
+            if key in texts:
+                errors.append(f"{rel(path)}: listed twice: {key!r}")
+            if not isinstance(value, str) or not value.strip():
+                errors.append(f"{rel(path)}: empty translation: {key!r}")
+                continue
+            # One code point per letter: consoles draw separate accents badly
+            texts[key] = unicodedata.normalize("NFC", value)
+            if sorted(set(FIELD_RE.findall(key))) != sorted(set(FIELD_RE.findall(value))):
+                errors.append(f"{rel(path)}: the {{0}} fields differ: {key!r}")
+        errors += [f"{rel(path)}: no translation for {t!r} ({where})" for t, where in needed.items() if t not in texts]
+        for key in texts:
+            if key not in needed:
+                print(f"warning: {rel(path)}: not used any more: {key!r}", file=sys.stderr)
+        result[path.stem] = [x for key in needed if key in texts and texts[key] != key for x in (key, texts[key])]
+    if errors:
+        raise BuildError(f"{len(errors)} problem(s) in the translations:\n  " + "\n  ".join(errors))
+    return result
+
+
 def build_text(catalog: dict[str, Any]) -> str:
     """Assemble the single-file installer.
 
@@ -388,6 +491,8 @@ def build_text(catalog: dict[str, Any]) -> str:
     parts = [(p, read_lines(p)) for p in modules]
 
     replace_mark(parts, CATALOG_MARK, here_string("$EmbeddedCatalogJson = @'", dump_catalog(catalog), "'@", CATALOG))
+    texts = json.dumps(load_texts(catalog), indent=0, ensure_ascii=True).split("\n")
+    replace_mark(parts, TEXTS_MARK, here_string("$EmbeddedTextsJson = @'", texts, "'@", LANG_DIR))
     replace_mark(parts, XAML_MARK, here_string('[xml]$XAML = @"', read_lines(XAML), '"@', XAML))
 
     lines = [*read_lines(HEADER), WRAP_OPEN]

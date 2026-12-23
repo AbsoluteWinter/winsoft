@@ -4,14 +4,25 @@
 # The class name carries the version: a PowerShell session cannot reload a changed type.
 # ==============================================================================
 
-if (-not ('BatchInstallerV22.AppItem' -as [type])) {
+if (-not ('BatchInstallerV23.AppItem' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 
-namespace BatchInstallerV22
+namespace BatchInstallerV23
 {
+    // Texts for the few strings that C# builds itself. Set from $TextTable; English when empty.
+    public static class Lang
+    {
+        public static Dictionary<string, string> Texts;
+        public static string T(string text)
+        {
+            string found;
+            return Texts != null && Texts.TryGetValue(text, out found) ? found : text;
+        }
+    }
+
     // Header state of one group in the app list. There is one object per group name, and
     // every AppItem of that group points to it, so the header can bind to Items[0].GroupState
     // and the open/closed state survives the view refresh that rebuilds the group headers.
@@ -53,7 +64,7 @@ namespace BatchInstallerV22
 
         private int _tickedCount;
         public int TickedCount { get { return _tickedCount; } }
-        public string TickedText { get { return _tickedCount > 0 ? _tickedCount + " ticked" : ""; } }
+        public string TickedText { get { return _tickedCount > 0 ? string.Format(Lang.T("{0} ticked"), _tickedCount) : ""; } }
 
         // Bound two-way to the header box. A click stores the toggled value here, then
         // SetCounts puts back the real state (true = all shown ticked, null = some).
@@ -138,8 +149,10 @@ namespace BatchInstallerV22
         public string InstallStatus
         {
             get { return _installStatus; }
-            set { if (_installStatus != value) { _installStatus = value; Raise("InstallStatus"); Raise("StatusBackground"); } }
+            set { if (_installStatus != value) { _installStatus = value; Raise("InstallStatus"); Raise("StatusText"); Raise("StatusBackground"); } }
         }
+        // InstallStatus is always English, because the code compares it; this one is for the screen
+        public string StatusText { get { return Lang.T(_installStatus); } }
 
         // Pill colour behind the status text
         public string StatusBackground
@@ -188,7 +201,7 @@ function Get-AutoGroup {
         "steam|epic|gog|battle|ubisoft|minecraft|game|retroarch|ppsspp|eadesktop" { return "Gaming & Emulation" }
         "vcredist|dotnet|runtime|redist|java|xna|vclibs" { return "Runtimes & Libraries" }
     }
-    return "Imported / Uncategorized"
+    return (T 'Imported / Uncategorized')
 }
 
 function New-AppViewModel {
@@ -231,15 +244,15 @@ function New-AppViewModel {
     }
     if ([string]::IsNullOrWhiteSpace($Name)) { $Name = $Id }
 
-    $item = New-Object BatchInstallerV22.AppItem
+    $item = New-Object BatchInstallerV23.AppItem
     $item.Id         = $Id
     $item.Name       = $Name
     $item.Manager    = $Manager.ToLowerInvariant()
     $item.Source     = $Source.ToLowerInvariant()
-    $item.Group      = $Group
+    $item.Group      = T $Group
     $item.Tags       = [string[]]$Tags
     $item.IsPaid     = $IsPaid
-    $item.Note       = $(if ([string]::IsNullOrWhiteSpace($Note)) { $null } else { $Note })
+    $item.Note       = $(if ([string]::IsNullOrWhiteSpace($Note)) { $null } else { T $Note })
     $item.PinVersion = $PinVersion
     $item.IsSelected = $IsSelected
     return $item
@@ -256,12 +269,14 @@ function Show-Message {
 }
 
 
+[BatchInstallerV23.Lang]::Texts = $TextTable
+
 # --- Load the catalog ---------------------------------------------------------
 try {
     $Catalog = Get-SelectedCatalog
 }
 catch {
-    Show-Message -Text "Could not load the app catalog:`n$($_.Exception.Message)`n`nCatalog: $CatalogLabel" -Title "Catalog Error" -Icon Error | Out-Null
+    Show-Message -Text (T 'Could not load the app catalog:\n{0}\n\nCatalog: {1}' $($_.Exception.Message) $CatalogLabel) -Title (T 'Catalog Error') -Icon Error | Out-Null
     return
 }
 $PresetProfiles = $Catalog.Presets
@@ -270,7 +285,7 @@ $CatalogLookup = @{}
 foreach ($entry in $Catalog.Apps) { $CatalogLookup[$entry.Id.ToLowerInvariant()] = $entry }
 
 # --- Rows ---------------------------------------------------------------------
-$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV22.AppItem]'
+$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV23.AppItem]'
 foreach ($entry in $Catalog.Apps) {
     $Apps.Add((New-AppViewModel -Id $entry.Id -Name $entry.Name -Manager $entry.Manager -Source $entry.Source `
         -Group $entry.Group -Tags $entry.Tags -IsPaid $entry.IsPaid -Note $entry.Note -PinVersion $entry.PinVersion -Lookup $CatalogLookup))

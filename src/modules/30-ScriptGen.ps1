@@ -40,6 +40,8 @@ function Get-InstallScriptContent {
         $lines.Add("# Scoop apps install for the current user. Scoop itself is installed first if it is missing.")
     }
     $lines.Add("")
+    $textIndex = $lines.Count
+    $lines.Add("")
     $lines.Add('$ErrorActionPreference = ''Continue''')
     $lines.Add('$ProgressPreference = ''SilentlyContinue''')
     $lines.Add('$runStamp = Get-Date -Format ''yyyyMMdd_HHmmss''')
@@ -52,17 +54,17 @@ $results = New-Object System.Collections.Generic.List[object]
 # winget exit codes treated as success
 # https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md
 $wingetOkCodes = @{}
-$wingetOkCodes[0]           = 'Installed'
-$wingetOkCodes[-1978335189] = 'Already up to date'          # 0x8A15002B UPDATE_NOT_APPLICABLE
-$wingetOkCodes[-1978335135] = 'Already installed'           # 0x8A150061 PACKAGE_ALREADY_INSTALLED
-$wingetOkCodes[-1978334963] = 'Already installed'           # 0x8A15010D INSTALL_ALREADY_INSTALLED
-$wingetOkCodes[-1978334967] = 'Installed (restart needed)'  # 0x8A150109 INSTALL_REBOOT_REQUIRED_TO_FINISH
+$wingetOkCodes[0]           = (T 'Installed')
+$wingetOkCodes[-1978335189] = (T 'Already up to date')          # 0x8A15002B UPDATE_NOT_APPLICABLE
+$wingetOkCodes[-1978335135] = (T 'Already installed')           # 0x8A150061 PACKAGE_ALREADY_INSTALLED
+$wingetOkCodes[-1978334963] = (T 'Already installed')           # 0x8A15010D INSTALL_ALREADY_INSTALLED
+$wingetOkCodes[-1978334967] = (T 'Installed (restart needed)')  # 0x8A150109 INSTALL_REBOOT_REQUIRED_TO_FINISH
 
 # Chocolatey exit codes treated as success
 $chocoOkCodes = @{}
-$chocoOkCodes[0]    = 'Installed'
-$chocoOkCodes[1641] = 'Installed (restart started)'
-$chocoOkCodes[3010] = 'Installed (restart needed)'
+$chocoOkCodes[0]    = (T 'Installed')
+$chocoOkCodes[1641] = (T 'Installed (restart started)')
+$chocoOkCodes[3010] = (T 'Installed (restart needed)')
 
 function Update-SessionPath {
     # Reload PATH so tools installed earlier in this run (for example Python) can be found
@@ -81,13 +83,13 @@ function Invoke-Pip {
         Select-Object -First 1
     if ($py)         { & $py.Source -m pip @PipArgs }
     elseif ($python) { & $python.Source -m pip @PipArgs }
-    else { throw 'Python was not found (py.exe or python.exe). Install Python first.' }
+    else { throw (T 'Python was not found (py.exe or python.exe). Install Python first.') }
 }
 
 function Write-StepHeader {
     param([string]$Name, [string]$Id)
     Write-Host '==========================================' -ForegroundColor Cyan
-    Write-Host ('Installing: {0} ({1})' -f $Name, $Id) -ForegroundColor Yellow
+    Write-Host ((T 'Installing: {0} ({1})') -f $Name, $Id) -ForegroundColor Yellow
 }
 
 function Add-StepResult {
@@ -103,8 +105,8 @@ function Add-StepResult {
     if ($Reason) { $status = $Reason; $ok = $false }
     elseif ($IsWinget -and $wingetOkCodes.ContainsKey($c)) { $status = $wingetOkCodes[$c]; $ok = $true }
     elseif ($IsChoco -and $chocoOkCodes.ContainsKey($c)) { $status = $chocoOkCodes[$c]; $ok = $true }
-    elseif ($c -eq 0) { $status = 'Installed'; $ok = $true }
-    else { $status = ('Failed (exit {0} / 0x{1:X8})' -f $c, $c); $ok = $false }
+    elseif ($c -eq 0) { $status = (T 'Installed'); $ok = $true }
+    else { $status = ((T 'Failed (exit {0} / 0x{1:X8})') -f $c, $c); $ok = $false }
 
     $color = if ($ok) { 'Green' } else { 'Red' }
     Write-Host ('    -> {0}' -f $status) -ForegroundColor $color
@@ -118,7 +120,7 @@ function Add-StepResult {
         param($List)
         foreach ($app in $List) {
             if (Test-PackageIdSafe $app.Id) { $app }
-            else { $lines.Add("Write-Host $(ConvertTo-PsSingleQuoted ('Skipped package with unsafe ID: ' + $app.Id)) -ForegroundColor Red") }
+            else { $lines.Add("Write-Host $(ConvertTo-PsSingleQuoted (T 'Skipped package with unsafe ID: {0}' $app.Id)) -ForegroundColor Red") }
         }
     }
     $wingetApps = @(& $safe $wingetApps)
@@ -133,9 +135,9 @@ function Add-StepResult {
         $lines.Add("")
         $lines.Add('$wingetReady = Ensure-WingetInstalled')
         $lines.Add('if (-not $wingetReady) {')
-        $lines.Add('    Write-Host ''winget is not available, so the winget apps in this list are marked as failed.'' -ForegroundColor Red')
+        $lines.Add('    Write-Host (T ''winget is not available, so the winget apps in this list are marked as failed.'') -ForegroundColor Red')
         $lines.Add('    # A function wins over the missing winget.exe, so each winget line below just records a failure')
-        $lines.Add('    function winget { $global:LASTEXITCODE = -1; Write-Host ''    Skipped: winget is not available.'' -ForegroundColor Red }')
+        $lines.Add('    function winget { $global:LASTEXITCODE = -1; Write-Host (T ''Skipped: winget is not available.'') -ForegroundColor Red }')
         $lines.Add('}')
         $lines.Add("")
         foreach ($app in $wingetApps) {
@@ -186,13 +188,14 @@ function Add-StepResult {
         $lines.Add('$chocoWorkerCode = @''')
         # param() has to be the first statement of a script, so it comes before the function
         $lines.Add('param([string]$ListPath, [string]$ResultPath, [string]$LogPath)')
+        $lines.Add((Get-TextCode ($BootstrapChocoCode + $ChocoWorkerTemplate)))
         $lines.Add($BootstrapChocoCode)
         $lines.Add($ChocoWorkerTemplate)
         $lines.Add('''@')
         $lines.Add(@'
 
 Write-Host '==========================================' -ForegroundColor Cyan
-Write-Host ('Chocolatey: installing {0} package(s) in an administrator window ...' -f $chocoPackages.Count) -ForegroundColor Yellow
+Write-Host ((T 'Chocolatey: installing {0} package(s) in an administrator window ...') -f $chocoPackages.Count) -ForegroundColor Yellow
 $chocoDir     = Join-Path $env:TEMP ('BatchInstall_choco_{0}' -f $runStamp)
 $null         = New-Item -ItemType Directory -Path $chocoDir -Force
 $chocoWorker  = Join-Path $chocoDir 'choco-worker.ps1'
@@ -209,7 +212,7 @@ $chocoStartError = $null
 try {
     if ($isAdminNow) { Start-Process powershell.exe -ArgumentList $chocoArgs -NoNewWindow -Wait -ErrorAction Stop }
     else {
-        Write-Host '    Approve the administrator prompt to continue. Progress shows in the new window.' -ForegroundColor Gray
+        Write-Host ("    " + (T 'Approve the administrator prompt to continue. Progress shows in the new window.')) -ForegroundColor Gray
         Start-Process powershell.exe -ArgumentList $chocoArgs -Verb RunAs -Wait -ErrorAction Stop
     }
 }
@@ -223,13 +226,13 @@ if (Test-Path -LiteralPath $chocoResults) {
 foreach ($p in $chocoPackages) {
     Write-StepHeader -Name $p.Name -Id $p.Id
     $key = $p.Id.ToLowerInvariant()
-    if ($chocoStartError) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason 'Not run: the administrator prompt was cancelled' }
-    elseif (-not $chocoCodes.ContainsKey($key)) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason 'No result: the Chocolatey window closed early' }
-    elseif ($chocoCodes[$key] -eq -2) { Add-StepResult -Name $p.Name -Id $p.Id -Code -2 -Reason 'Not run: Chocolatey could not be installed' }
+    if ($chocoStartError) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason (T 'Not run: the administrator prompt was cancelled') }
+    elseif (-not $chocoCodes.ContainsKey($key)) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason (T 'No result: the Chocolatey window closed early') }
+    elseif ($chocoCodes[$key] -eq -2) { Add-StepResult -Name $p.Name -Id $p.Id -Code -2 -Reason (T 'Not run: Chocolatey could not be installed') }
     else { Add-StepResult -Name $p.Name -Id $p.Id -Code $chocoCodes[$key] -IsChoco }
 }
-if ($chocoStartError) { Write-Host ('    The Chocolatey window did not start: {0}' -f $chocoStartError) -ForegroundColor Red }
-if (Test-Path -LiteralPath $chocoLog) { Write-Host ('Chocolatey log: {0}' -f $chocoLog) -ForegroundColor Gray }
+if ($chocoStartError) { Write-Host (("    " + (T 'The Chocolatey window did not start: {0}')) -f $chocoStartError) -ForegroundColor Red }
+if (Test-Path -LiteralPath $chocoLog) { Write-Host ((T 'Chocolatey log: {0}') -f $chocoLog) -ForegroundColor Gray }
 '@)
         $lines.Add("")
     }
@@ -262,7 +265,7 @@ if (Test-Path -LiteralPath $chocoLog) { Write-Host ('Chocolatey log: {0}' -f $ch
         $lines.Add(@'
 
 Write-Host '==========================================' -ForegroundColor Cyan
-Write-Host 'Scoop: checking that Scoop is installed ...' -ForegroundColor Yellow
+Write-Host (T 'Scoop: checking that Scoop is installed ...') -ForegroundColor Yellow
 $scoopReady = Ensure-ScoopInstalled
 $scoopRoot = [Environment]::GetEnvironmentVariable('SCOOP', 'User')
 if ([string]::IsNullOrWhiteSpace($scoopRoot)) { $scoopRoot = Join-Path $env:USERPROFILE 'scoop' }
@@ -282,11 +285,11 @@ if ($scoopReady -and $scoopBuckets.Count -gt 0) {
     foreach ($b in $scoopBuckets) {
         if (Test-Path -LiteralPath (Join-Path $scoopRoot "buckets\$b")) { continue }
         if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
-            Write-Host 'Scoop needs git to add buckets. Installing git with Scoop ...' -ForegroundColor Yellow
+            Write-Host (T 'Scoop needs git to add buckets. Installing git with Scoop ...') -ForegroundColor Yellow
             try { scoop install git } catch { Write-Host ('    [X] ' + $_.Exception.Message) -ForegroundColor Red }
             Use-ScoopPath
         }
-        Write-Host ('Adding Scoop bucket: {0}' -f $b) -ForegroundColor Yellow
+        Write-Host ((T 'Adding Scoop bucket: {0}') -f $b) -ForegroundColor Yellow
         try { scoop bucket add $b } catch { Write-Host ('    [X] ' + $_.Exception.Message) -ForegroundColor Red }
     }
 }
@@ -298,7 +301,7 @@ if ($scoopReady -and $scoopBuckets.Count -gt 0) {
             $specLit   = ConvertTo-PsSingleQuoted $s.Spec
             $folderLit = ConvertTo-PsSingleQuoted $s.Folder
             $lines.Add("Write-StepHeader -Name $nameLit -Id $idLit")
-            $lines.Add("if (-not `$scoopReady) { Add-StepResult -Name $nameLit -Id $idLit -Code -2 -Reason 'Not run: Scoop could not be installed' }")
+            $lines.Add("if (-not `$scoopReady) { Add-StepResult -Name $nameLit -Id $idLit -Code -2 -Reason (T 'Not run: Scoop could not be installed') }")
             $lines.Add("else {")
             $lines.Add('    $stepCode = 0')
             $lines.Add("    try { Use-ScoopPath; `$global:LASTEXITCODE = 0; scoop install $specLit; `$stepCode = `$LASTEXITCODE }")
@@ -313,16 +316,18 @@ if ($scoopReady -and $scoopBuckets.Count -gt 0) {
 
     $lines.Add(@'
 Write-Host ''
-Write-Host '================ SUMMARY ================' -ForegroundColor Cyan
+Write-Host (T 'Summary') -ForegroundColor Cyan
 $results | Format-Table Name, Id, Result -AutoSize | Out-String -Width 220 | Write-Host
 $failed = @($results | Where-Object { -not $_.Ok })
 if ($failed.Count -gt 0) {
-    Write-Host ('{0} of {1} package(s) failed. Log: {2}' -f $failed.Count, $results.Count, $logPath) -ForegroundColor Red
+    Write-Host ((T '{0} of {1} package(s) failed. Log: {2}') -f $failed.Count, $results.Count, $logPath) -ForegroundColor Red
 } else {
-    Write-Host ('All {0} package(s) finished successfully. Log: {1}' -f $results.Count, $logPath) -ForegroundColor Green
+    Write-Host ((T 'All {0} package(s) finished successfully. Log: {1}') -f $results.Count, $logPath) -ForegroundColor Green
 }
 try { Stop-Transcript | Out-Null } catch {}
 '@)
+    # The texts of the chosen language travel with the script, but only the ones it uses
+    $lines[$textIndex] = Get-TextCode ($lines -join "`r`n")
     return ($lines -join "`r`n")
 }
 
@@ -333,7 +338,7 @@ $ChocoWorkerTemplate = @'
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 try { Start-Transcript -Path $LogPath -Append | Out-Null } catch {}
-$host.UI.RawUI.WindowTitle = 'Chocolatey - Batch Installer'
+$host.UI.RawUI.WindowTitle = (T 'Chocolatey - Batch Installer')
 
 # Windows PowerShell 5.1 passes a JSON array on as one object, so store it before @()
 $parsedList = Get-Content -LiteralPath $ListPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -355,7 +360,7 @@ foreach ($p in $packages) {
 ConvertTo-Json -InputObject @($out.ToArray()) | Set-Content -LiteralPath $ResultPath -Encoding UTF8
 try { Stop-Transcript | Out-Null } catch {}
 if (@($out | Where-Object { @(0, 1641, 3010) -notcontains $_.Code }).Count -gt 0) {
-    Read-Host 'Some Chocolatey packages failed (see above). Press Enter to close this window'
+    Read-Host (T 'Some Chocolatey packages failed (see above). Press Enter to close this window')
 }
 '@
 

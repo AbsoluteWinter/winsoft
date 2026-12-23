@@ -4,11 +4,11 @@
 if ($ValidateCatalog) {
     $catalog = Get-SelectedCatalog
     $issues = New-Object System.Collections.Generic.List[string]
-    foreach ($p in $catalog.Problems) { $issues.Add("catalog: $p") }
+    foreach ($p in $catalog.Problems) { $issues.Add((T 'catalog: {0}' $p)) }
 
     $wingetPath = Get-WingetPath
     if (-not $wingetPath) {
-        Write-Host "winget is not installed, so package IDs cannot be checked." -ForegroundColor Red
+        Write-Host (T 'winget is not installed, so package IDs cannot be checked.') -ForegroundColor Red
         $global:LASTEXITCODE = 1
         return
     }
@@ -24,16 +24,16 @@ if ($ValidateCatalog) {
         $code = $LASTEXITCODE
         if ($code -eq 0) { Write-Host "  ok" -ForegroundColor Green }
         else {
-            Write-Host ("  NOT FOUND (exit 0x{0:X8})" -f $code) -ForegroundColor Red
-            $issues.Add(("{0} ({1}): winget show failed with 0x{2:X8}" -f $app.Id, $app.Source, $code))
+            Write-Host (("  " + (T 'NOT FOUND (exit 0x{0:X8})')) -f $code) -ForegroundColor Red
+            $issues.Add(((T '{0} ({1}): winget show failed with 0x{2:X8}') -f $app.Id, $app.Source, $code))
         }
     }
-    Write-Host "pip, choco and scoop entries are not checked." -ForegroundColor Gray
+    Write-Host (T 'pip, choco and scoop entries are not checked.') -ForegroundColor Gray
 
     Write-Host ""
-    if ($issues.Count -eq 0) { Write-Host "Catalog OK ($CatalogLabel): $($catalog.Apps.Count) apps." -ForegroundColor Green }
+    if ($issues.Count -eq 0) { Write-Host (T 'Catalog OK ({0}): {1} apps.' $CatalogLabel $($catalog.Apps.Count)) -ForegroundColor Green }
     else {
-        Write-Host "$($issues.Count) problem(s):" -ForegroundColor Red
+        Write-Host (T '{0} problem(s):' $($issues.Count)) -ForegroundColor Red
         $issues | ForEach-Object { Write-Host "  - $_" }
     }
     # No "exit" here: under irm | iex it would close the PowerShell window

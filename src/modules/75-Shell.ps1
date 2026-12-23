@@ -2,21 +2,20 @@
 # SHELL - sidebar pages and background jobs
 # ==============================================================================
 
-$Settings = Read-WinsoftSettings
-
 function Update-Settings {
     # Save the settings; a read-only profile must not stop the app
     try { Save-WinsoftSettings -Settings $Settings }
-    catch { Show-Message -Text "The settings could not be saved:`n$($_.Exception.Message)" -Title "Settings" -Icon Warning | Out-Null }
+    catch { Show-Message -Text (T 'The settings could not be saved:\n{0}' $($_.Exception.Message)) -Title (T 'Settings') -Icon Warning | Out-Null }
 }
 
 function Show-Page {
-    param([ValidateSet('Apps', 'Clean', 'Specs', 'Policy', 'Settings', 'About')][string]$Page)
-    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Specs', $PageSpecs), @('Policy', $PagePolicy), @('Settings', $PageSettings), @('About', $PageAbout))) {
+    param([ValidateSet('Apps', 'Clean', 'Specs', 'Tweaks', 'Policy', 'Settings', 'About')][string]$Page)
+    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Specs', $PageSpecs), @('Tweaks', $PageTweaks), @('Policy', $PagePolicy), @('Settings', $PageSettings), @('About', $PageAbout))) {
         $p[1].Visibility = if ($p[0] -eq $Page) { 'Visible' } else { 'Collapsed' }
     }
     if ($Page -eq 'Clean') { Update-CleanStatus }
     if ($Page -eq 'Specs') { Update-SpecPage }
+    if ($Page -eq 'Tweaks') { Update-TweaksPage }
     if ($Page -eq 'Policy') { Update-PolicyPage }
     if ($Page -eq 'About') { Update-AboutPage }
 }
@@ -24,6 +23,7 @@ function Show-Page {
 $NavApps.Add_Checked({ Show-Page 'Apps' })
 $NavClean.Add_Checked({ Show-Page 'Clean' })
 $NavSpecs.Add_Checked({ Show-Page 'Specs' })
+$NavTweaks.Add_Checked({ Show-Page 'Tweaks' })
 $NavPolicy.Add_Checked({ Show-Page 'Policy' })
 $NavSettings.Add_Checked({ Show-Page 'Settings' })
 $NavAbout.Add_Checked({ Show-Page 'About' })
@@ -44,7 +44,11 @@ function Start-BackgroundJob {
     #>
     param([scriptblock]$Script, [hashtable]$Job, [scriptblock]$OnTick, [scriptblock]$OnDone)
 
-    $rs = [runspacefactory]::CreateRunspace()
+    # Give the job the T function and the texts of the current language
+    $sessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    $sessionState.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry 'T', ${function:T}.ToString()))
+    $sessionState.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry 'TextTable', $TextTable, ''))
+    $rs = [runspacefactory]::CreateRunspace($sessionState)
     $rs.ApartmentState = 'STA'     # the shell's Recycle Bin call needs it
     $rs.ThreadOptions  = 'ReuseThread'
     $rs.Open()

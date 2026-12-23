@@ -4,7 +4,7 @@
 # ==============================================================================
 
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "2.3.0"
+$ScriptVersion     = "2.5.0"
 $ScriptReleaseDate = "2026-12-24"
 $ScriptAuthor      = "Nam Hoang"
 $ScriptRepoUrl     = "https://github.com/AbsoluteWinter/winsoft"
@@ -90,29 +90,29 @@ function Read-AppCatalog {
     $seen     = @{}
 
     $schema = [int](Get-JsonValue $doc 'schema_version' 0)
-    if ($schema -ne 1) { $problems.Add("schema_version is $schema, expected 1. Loading anyway.") }
+    if ($schema -ne 1) { $problems.Add((T 'schema_version is {0}, expected 1. Loading anyway.' $schema)) }
 
     $index = 0
     foreach ($a in @($doc.apps)) {
         $index++
         $id = [string](Get-JsonValue $a 'id' '')
         if (-not (Test-PackageIdSafe $id)) {
-            $problems.Add("apps[$index]: id '$id' is missing or has characters that are not allowed. Skipped.")
+            $problems.Add((T 'apps[{0}]: id "{1}" is missing or has characters that are not allowed. Skipped.' $index $id))
             continue
         }
         $key = $id.ToLowerInvariant()
         if ($seen.ContainsKey($key)) {
-            $problems.Add("apps[$index]: duplicate id '$id'. Skipped.")
+            $problems.Add((T 'apps[{0}]: duplicate id "{1}". Skipped.' $index $id))
             continue
         }
         $manager = ([string](Get-JsonValue $a 'manager' 'winget')).ToLowerInvariant()
         if (@('winget', 'pip', 'choco', 'chocolatey', 'scoop') -notcontains $manager) {
-            $problems.Add("apps[$index]: '$id' has unknown manager '$manager'. Skipped.")
+            $problems.Add((T 'apps[{0}]: "{1}" has unknown manager "{2}". Skipped.' $index $id $manager))
             continue
         }
         $pin = [string](Get-JsonValue $a 'version' '')
         if ($pin -and -not (Test-PackageIdSafe $pin)) {
-            $problems.Add("apps[$index]: '$id' has an invalid pinned version '$pin'. Using latest instead.")
+            $problems.Add((T 'apps[{0}]: "{1}" has an invalid pinned version "{2}". Using latest instead.' $index $id $pin))
             $pin = ''
         }
 
@@ -133,11 +133,11 @@ function Read-AppCatalog {
     $presets = [ordered]@{}
     foreach ($p in @($doc.presets)) {
         $pkey = [string](Get-JsonValue $p 'key' '')
-        if ([string]::IsNullOrWhiteSpace($pkey)) { $problems.Add("A preset has no key. Skipped."); continue }
+        if ([string]::IsNullOrWhiteSpace($pkey)) { $problems.Add((T 'A preset has no key. Skipped.')); continue }
         $ids = New-Object System.Collections.Generic.List[string]
         foreach ($pid2 in @(Get-JsonValue $p 'ids' @())) {
             if ($seen.ContainsKey(([string]$pid2).ToLowerInvariant())) { $ids.Add([string]$pid2) }
-            else { $problems.Add("Preset '$pkey' lists '$pid2', which is not in apps. Ignored.") }
+            else { $problems.Add((T 'Preset "{0}" lists "{1}", which is not in apps. Ignored.' $pkey $pid2)) }
         }
         $presets[$pkey] = [PSCustomObject]@{
             Key   = $pkey

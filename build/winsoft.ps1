@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Windows Software Batch Installer v2.3.0 - single-file edition for irm | iex.
+Windows Software Batch Installer v2.5.0 - single-file edition for irm | iex.
 
 .DESCRIPTION
 Pick apps in a GUI and install them with winget, pip, Chocolatey or Scoop. Everything is in
@@ -45,6 +45,9 @@ param(
     [switch]$ValidateCatalog
 )
 
+# This script block itself, to open the window again after a language change (80-Start.ps1)
+$SelfBlock = $MyInvocation.MyCommand.ScriptBlock
+
 # Options for irm | iex, which cannot pass arguments
 if ([string]::IsNullOrWhiteSpace($CatalogPath) -and $env:BATCHINSTALLER_CATALOG) { $CatalogPath = $env:BATCHINSTALLER_CATALOG }
 if (-not $ValidateCatalog -and $env:BATCHINSTALLER_VALIDATE -eq '1') { $ValidateCatalog = [switch]$true }
@@ -59,7 +62,7 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 # ==============================================================================
 
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "2.3.0"
+$ScriptVersion     = "2.5.0"
 $ScriptReleaseDate = "2026-12-24"
 $ScriptAuthor      = "Nam Hoang"
 $ScriptRepoUrl     = "https://github.com/AbsoluteWinter/winsoft"
@@ -145,29 +148,29 @@ function Read-AppCatalog {
     $seen     = @{}
 
     $schema = [int](Get-JsonValue $doc 'schema_version' 0)
-    if ($schema -ne 1) { $problems.Add("schema_version is $schema, expected 1. Loading anyway.") }
+    if ($schema -ne 1) { $problems.Add((T 'schema_version is {0}, expected 1. Loading anyway.' $schema)) }
 
     $index = 0
     foreach ($a in @($doc.apps)) {
         $index++
         $id = [string](Get-JsonValue $a 'id' '')
         if (-not (Test-PackageIdSafe $id)) {
-            $problems.Add("apps[$index]: id '$id' is missing or has characters that are not allowed. Skipped.")
+            $problems.Add((T 'apps[{0}]: id "{1}" is missing or has characters that are not allowed. Skipped.' $index $id))
             continue
         }
         $key = $id.ToLowerInvariant()
         if ($seen.ContainsKey($key)) {
-            $problems.Add("apps[$index]: duplicate id '$id'. Skipped.")
+            $problems.Add((T 'apps[{0}]: duplicate id "{1}". Skipped.' $index $id))
             continue
         }
         $manager = ([string](Get-JsonValue $a 'manager' 'winget')).ToLowerInvariant()
         if (@('winget', 'pip', 'choco', 'chocolatey', 'scoop') -notcontains $manager) {
-            $problems.Add("apps[$index]: '$id' has unknown manager '$manager'. Skipped.")
+            $problems.Add((T 'apps[{0}]: "{1}" has unknown manager "{2}". Skipped.' $index $id $manager))
             continue
         }
         $pin = [string](Get-JsonValue $a 'version' '')
         if ($pin -and -not (Test-PackageIdSafe $pin)) {
-            $problems.Add("apps[$index]: '$id' has an invalid pinned version '$pin'. Using latest instead.")
+            $problems.Add((T 'apps[{0}]: "{1}" has an invalid pinned version "{2}". Using latest instead.' $index $id $pin))
             $pin = ''
         }
 
@@ -188,11 +191,11 @@ function Read-AppCatalog {
     $presets = [ordered]@{}
     foreach ($p in @($doc.presets)) {
         $pkey = [string](Get-JsonValue $p 'key' '')
-        if ([string]::IsNullOrWhiteSpace($pkey)) { $problems.Add("A preset has no key. Skipped."); continue }
+        if ([string]::IsNullOrWhiteSpace($pkey)) { $problems.Add((T 'A preset has no key. Skipped.')); continue }
         $ids = New-Object System.Collections.Generic.List[string]
         foreach ($pid2 in @(Get-JsonValue $p 'ids' @())) {
             if ($seen.ContainsKey(([string]$pid2).ToLowerInvariant())) { $ids.Add([string]$pid2) }
-            else { $problems.Add("Preset '$pkey' lists '$pid2', which is not in apps. Ignored.") }
+            else { $problems.Add((T 'Preset "{0}" lists "{1}", which is not in apps. Ignored.' $pkey $pid2)) }
         }
         $presets[$pkey] = [PSCustomObject]@{
             Key   = $pkey
@@ -209,6 +212,60 @@ function Read-AppCatalog {
 }
 
 # ==============================================================================
+# Text.ps1 - translated texts
+#
+# The English text in the code is the key:  T 'Found {0} items' $count
+# Translations are in src/lang/<code>.json. The build stops when one is missing.
+#   \n in a text is a new line; {0}, {1} are replaced by the values after the text.
+#   Use single quotes, so the build can find the text.
+# Never translate text that the code compares (InstallStatus, Level, Kind, Category): keep
+# the English value and translate it where it is shown.
+# ==============================================================================
+
+# Empty = English. Case matters: "Not Installed" and "Not installed" are two texts.
+$TextTable = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+
+function T {
+    # Also copied, as text, into background jobs and generated scripts: use nothing but $TextTable
+    param([string]$Text)
+    if ($null -ne $TextTable -and $TextTable.ContainsKey($Text)) { $Text = $TextTable[$Text] }
+    $Text = $Text.Replace('\n', "`n")
+    if ($args.Count -gt 0) { return ($Text -f $args) }
+    return $Text
+}
+
+function Get-TextCode {
+    <#
+    .SYNOPSIS
+    PowerShell code that defines T and the translations a piece of code uses.
+
+    .DESCRIPTION
+    For code that runs in another process: install scripts, setup windows, elevated workers.
+    Save the result as UTF-8 with a byte order mark, or PowerShell 5.1 misreads the accents.
+
+    .PARAMETER Code
+    The code that calls T.
+    #>
+    [OutputType([string])]
+    param([string]$Code)
+    $textLines = New-Object System.Collections.Generic.List[string]
+    $textLines.Add("function T {$(${function:T})}")
+    $textLines.Add('$TextTable = New-Object ''System.Collections.Generic.Dictionary[string,string]'' ([StringComparer]::Ordinal)')
+    foreach ($key in $TextTable.Keys) {
+        $literal = ConvertTo-PsSingleQuoted $key
+        if ($Code.Contains($literal)) { $textLines.Add("`$TextTable[$literal] = $(ConvertTo-PsSingleQuoted $TextTable[$key])") }
+    }
+    return ($textLines -join "`r`n") + "`r`n"
+}
+
+function Get-WorkerCode {
+    # Worker scripts start with a one-line param(), which has to stay the first statement
+    [OutputType([string])]
+    param([string]$Code)
+    $cut = $Code.IndexOf("`n") + 1
+    return $Code.Substring(0, $cut) + (Get-TextCode $Code) + $Code.Substring($cut)
+}
+# ==============================================================================
 # Settings.ps1 - user settings, kept in %APPDATA%\Winsoft\settings.json
 # The file is only written when the user changes something.
 # ==============================================================================
@@ -222,7 +279,7 @@ function Read-WinsoftSettings {
 
     .OUTPUTS
     Hashtable with DeleteMode (smart, recycle, permanent), MinAgeDays, ProjectFolders,
-    PolicyFolder and LgpoPath.
+    PolicyFolder, LgpoPath and Language.
     #>
     [OutputType([hashtable])]
     param([string]$Path = $SettingsPath)
@@ -233,6 +290,7 @@ function Read-WinsoftSettings {
         ProjectFolders = $null      # $null = not chosen yet, use Get-DefaultProjectFolders
         PolicyFolder   = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Winsoft\Group Policy'
         LgpoPath       = ''
+        Language       = 'auto'     # auto = follow Windows, or a code from 13-Language.ps1
     }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $settings }
     try { $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json }
@@ -248,6 +306,8 @@ function Read-WinsoftSettings {
     }
     $settings.PolicyFolder = [string](Get-JsonValue $doc 'policy_folder' $settings.PolicyFolder)
     $settings.LgpoPath     = [string](Get-JsonValue $doc 'lgpo_path' '')
+    $lang = [string](Get-JsonValue $doc 'language' '')
+    if (@('auto', 'en', 'vi') -contains $lang) { $settings.Language = $lang }
     return $settings
 }
 
@@ -260,6 +320,7 @@ function Save-WinsoftSettings {
         project_folders = $Settings.ProjectFolders
         policy_folder   = $Settings.PolicyFolder
         lgpo_path       = $Settings.LgpoPath
+        language        = $Settings.Language
     }
     $dir = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop }
@@ -279,9 +340,1358 @@ function Get-DefaultProjectFolders {
     return [string[]]@($candidates | Where-Object { [IO.Directory]::Exists($_) } | Select-Object -Unique)
 }
 # ==============================================================================
+# Language.ps1 - load the settings and the texts of the chosen language
+# To add a language: src/lang/<code>.json, a line here, and the code in Read-WinsoftSettings.
+# ==============================================================================
+$EmbeddedTextsJson = @'
+{
+"vi": [
+"schema_version is {0}, expected 1. Loading anyway.",
+"schema_version l\u00e0 {0}, \u0111\u00fang ra ph\u1ea3i l\u00e0 1. V\u1eabn t\u1ea3i.",
+"apps[{0}]: id \"{1}\" is missing or has characters that are not allowed. Skipped.",
+"apps[{0}]: id \"{1}\" b\u1ecb thi\u1ebfu ho\u1eb7c c\u00f3 k\u00fd t\u1ef1 kh\u00f4ng \u0111\u01b0\u1ee3c ph\u00e9p. \u0110\u00e3 b\u1ecf qua.",
+"apps[{0}]: duplicate id \"{1}\". Skipped.",
+"apps[{0}]: id \"{1}\" b\u1ecb tr\u00f9ng. \u0110\u00e3 b\u1ecf qua.",
+"apps[{0}]: \"{1}\" has unknown manager \"{2}\". Skipped.",
+"apps[{0}]: \"{1}\" c\u00f3 tr\u00ecnh qu\u1ea3n l\u00fd kh\u00f4ng r\u00f5 \"{2}\". \u0110\u00e3 b\u1ecf qua.",
+"apps[{0}]: \"{1}\" has an invalid pinned version \"{2}\". Using latest instead.",
+"apps[{0}]: \"{1}\" ghim phi\u00ean b\u1ea3n kh\u00f4ng h\u1ee3p l\u1ec7 \"{2}\". D\u00f9ng b\u1ea3n m\u1edbi nh\u1ea5t.",
+"A preset has no key. Skipped.",
+"M\u1ed9t b\u1ed9 ch\u1ecdn s\u1eb5n kh\u00f4ng c\u00f3 key. \u0110\u00e3 b\u1ecf qua.",
+"Preset \"{0}\" lists \"{1}\", which is not in apps. Ignored.",
+"B\u1ed9 ch\u1ecdn s\u1eb5n \"{0}\" c\u00f3 \"{1}\" nh\u01b0ng kh\u00f4ng c\u00f3 trong apps. \u0110\u00e3 b\u1ecf qua.",
+"[!] winget was not found on this system. Starting automatic installation...",
+"[!] M\u00e1y n\u00e0y ch\u01b0a c\u00f3 winget. B\u1eaft \u0111\u1ea7u c\u00e0i t\u1ef1 \u0111\u1ed9ng...",
+"[+] winget registered successfully!",
+"[+] \u0110\u00e3 \u0111\u0103ng k\u00fd winget th\u00e0nh c\u00f4ng!",
+"[*] AppInstaller not pre-staged. Downloading official dependencies and MSIX bundle...",
+"[*] AppInstaller ch\u01b0a c\u00f3 s\u1eb5n trong m\u00e1y. \u0110ang t\u1ea3i c\u00e1c g\u00f3i ph\u1ee5 thu\u1ed9c v\u00e0 g\u00f3i MSIX ch\u00ednh th\u1ee9c...",
+"-> Architecture: {0}",
+"-> Ki\u1ebfn tr\u00fac: {0}",
+"-> Fetching latest winget release from GitHub...",
+"-> \u0110ang t\u00ecm b\u1ea3n winget m\u1edbi nh\u1ea5t tr\u00ean GitHub...",
+"-> GitHub API not available ({0}). Using fallbacks.",
+"-> Kh\u00f4ng d\u00f9ng \u0111\u01b0\u1ee3c GitHub API ({0}). Chuy\u1ec3n sang ngu\u1ed3n d\u1ef1 ph\u00f2ng.",
+"-> Downloading release dependencies ({0})...",
+"-> \u0110ang t\u1ea3i c\u00e1c g\u00f3i ph\u1ee5 thu\u1ed9c c\u1ee7a b\u1ea3n ph\u00e1t h\u00e0nh ({0})...",
+"-> Dependency zip failed ({0}). Using fallback sources.",
+"-> G\u00f3i ph\u1ee5 thu\u1ed9c b\u1ecb l\u1ed7i ({0}). Chuy\u1ec3n sang ngu\u1ed3n d\u1ef1 ph\u00f2ng.",
+"-> Downloading VCLibs Desktop Runtime ({0})...",
+"-> \u0110ang t\u1ea3i VCLibs Desktop Runtime ({0})...",
+"-> Downloading Microsoft.UI.Xaml 2.8...",
+"-> \u0110ang t\u1ea3i Microsoft.UI.Xaml 2.8...",
+"-> Downloading App Installer bundle...",
+"-> \u0110ang t\u1ea3i g\u00f3i App Installer...",
+"-> Installing dependencies and App Installer...",
+"-> \u0110ang c\u00e0i c\u00e1c g\u00f3i ph\u1ee5 thu\u1ed9c v\u00e0 App Installer...",
+"[+] winget installed successfully!",
+"[+] \u0110\u00e3 c\u00e0i winget th\u00e0nh c\u00f4ng!",
+"[X] App Installer was installed but winget.exe is still not found. Sign out and back in, then retry.",
+"[X] \u0110\u00e3 c\u00e0i App Installer nh\u01b0ng v\u1eabn kh\u00f4ng th\u1ea5y winget.exe. H\u00e3y \u0111\u0103ng xu\u1ea5t, \u0111\u0103ng nh\u1eadp l\u1ea1i r\u1ed3i th\u1eed l\u1ea1i.",
+"[X] Failed to install winget automatically: {0}",
+"[X] Kh\u00f4ng t\u1ef1 c\u00e0i \u0111\u01b0\u1ee3c winget: {0}",
+"Please install 'App Installer' from the Microsoft Store manually.",
+"H\u00e3y t\u1ef1 c\u00e0i 'App Installer' t\u1eeb Microsoft Store.",
+"Chocolatey can only be installed from an administrator PowerShell.",
+"Ch\u1ec9 c\u00f3 th\u1ec3 c\u00e0i Chocolatey t\u1eeb PowerShell ch\u1ea1y b\u1eb1ng quy\u1ec1n qu\u1ea3n tr\u1ecb.",
+"Chocolatey is not installed. Installing it from community.chocolatey.org ...",
+"Ch\u01b0a c\u00f3 Chocolatey. \u0110ang c\u00e0i t\u1eeb community.chocolatey.org ...",
+"Chocolatey did not install. See the messages above.",
+"Ch\u01b0a c\u00e0i \u0111\u01b0\u1ee3c Chocolatey. Xem c\u00e1c th\u00f4ng b\u00e1o \u1edf tr\u00ean.",
+"Chocolatey installed.",
+"\u0110\u00e3 c\u00e0i Chocolatey.",
+"Scoop is not installed. Installing it for this user from get.scoop.sh ...",
+"Ch\u01b0a c\u00f3 Scoop. \u0110ang c\u00e0i cho ng\u01b0\u1eddi d\u00f9ng n\u00e0y t\u1eeb get.scoop.sh ...",
+"Set the PowerShell execution policy to RemoteSigned for this user, as Scoop needs.",
+"\u0110\u00e3 \u0111\u1eb7t ch\u00ednh s\u00e1ch ch\u1ea1y script (execution policy) c\u1ee7a PowerShell th\u00e0nh RemoteSigned cho ng\u01b0\u1eddi d\u00f9ng n\u00e0y, theo y\u00eau c\u1ea7u c\u1ee7a Scoop.",
+"Could not set the execution policy to RemoteSigned; scoop may not run in new windows.",
+"Kh\u00f4ng \u0111\u1eb7t \u0111\u01b0\u1ee3c execution policy th\u00e0nh RemoteSigned; scoop c\u00f3 th\u1ec3 kh\u00f4ng ch\u1ea1y trong c\u1eeda s\u1ed5 m\u1edbi.",
+"This window runs as administrator, so Scoop is installed with -RunAsAdmin.",
+"C\u1eeda s\u1ed5 n\u00e0y ch\u1ea1y b\u1eb1ng quy\u1ec1n qu\u1ea3n tr\u1ecb, n\u00ean Scoop \u0111\u01b0\u1ee3c c\u00e0i v\u1edbi t\u00f9y ch\u1ecdn -RunAsAdmin.",
+"Scoop did not install. See the messages above.",
+"Ch\u01b0a c\u00e0i \u0111\u01b0\u1ee3c Scoop. Xem c\u00e1c th\u00f4ng b\u00e1o \u1edf tr\u00ean.",
+"Scoop installed.",
+"\u0110\u00e3 c\u00e0i Scoop.",
+"winget is not available, so the winget apps in this list are marked as failed.",
+"Kh\u00f4ng c\u00f3 winget, n\u00ean c\u00e1c \u1ee9ng d\u1ee5ng winget trong danh s\u00e1ch n\u00e0y \u0111\u01b0\u1ee3c t\u00ednh l\u00e0 l\u1ed7i.",
+"Skipped: winget is not available.",
+"B\u1ecf qua: kh\u00f4ng c\u00f3 winget.",
+"Installed",
+"\u0110\u00e3 c\u00e0i",
+"Already up to date",
+"\u0110\u00e3 l\u00e0 b\u1ea3n m\u1edbi nh\u1ea5t",
+"Already installed",
+"\u0110\u00e3 c\u00e0i t\u1eeb tr\u01b0\u1edbc",
+"Installed (restart needed)",
+"\u0110\u00e3 c\u00e0i (c\u1ea7n kh\u1edfi \u0111\u1ed9ng l\u1ea1i)",
+"Installed (restart started)",
+"\u0110\u00e3 c\u00e0i (\u0111ang kh\u1edfi \u0111\u1ed9ng l\u1ea1i)",
+"Python was not found (py.exe or python.exe). Install Python first.",
+"Kh\u00f4ng t\u00ecm th\u1ea5y Python (py.exe ho\u1eb7c python.exe). H\u00e3y c\u00e0i Python tr\u01b0\u1edbc.",
+"Installing: {0} ({1})",
+"\u0110ang c\u00e0i: {0} ({1})",
+"Failed (exit {0} / 0x{1:X8})",
+"L\u1ed7i (m\u00e3 tho\u00e1t {0} / 0x{1:X8})",
+"Skipped package with unsafe ID: {0}",
+"\u0110\u00e3 b\u1ecf qua g\u00f3i c\u00f3 ID kh\u00f4ng an to\u00e0n: {0}",
+"Chocolatey: installing {0} package(s) in an administrator window ...",
+"Chocolatey: \u0111ang c\u00e0i {0} g\u00f3i trong m\u1ed9t c\u1eeda s\u1ed5 qu\u1ea3n tr\u1ecb ...",
+"Approve the administrator prompt to continue. Progress shows in the new window.",
+"H\u00e3y ch\u1ea5p nh\u1eadn h\u1ed9p tho\u1ea1i xin quy\u1ec1n qu\u1ea3n tr\u1ecb \u0111\u1ec3 ti\u1ebfp t\u1ee5c. Ti\u1ebfn tr\u00ecnh hi\u1ec7n trong c\u1eeda s\u1ed5 m\u1edbi.",
+"Not run: the administrator prompt was cancelled",
+"Ch\u01b0a ch\u1ea1y: h\u1ed9p tho\u1ea1i xin quy\u1ec1n qu\u1ea3n tr\u1ecb \u0111\u00e3 b\u1ecb h\u1ee7y",
+"No result: the Chocolatey window closed early",
+"Kh\u00f4ng c\u00f3 k\u1ebft qu\u1ea3: c\u1eeda s\u1ed5 Chocolatey \u0111\u00e3 \u0111\u00f3ng s\u1edbm",
+"Not run: Chocolatey could not be installed",
+"Ch\u01b0a ch\u1ea1y: kh\u00f4ng c\u00e0i \u0111\u01b0\u1ee3c Chocolatey",
+"The Chocolatey window did not start: {0}",
+"C\u1eeda s\u1ed5 Chocolatey kh\u00f4ng m\u1edf \u0111\u01b0\u1ee3c: {0}",
+"Chocolatey log: {0}",
+"Nh\u1eadt k\u00fd Chocolatey: {0}",
+"Scoop: checking that Scoop is installed ...",
+"Scoop: \u0111ang ki\u1ec3m tra xem Scoop \u0111\u00e3 \u0111\u01b0\u1ee3c c\u00e0i ch\u01b0a ...",
+"Scoop needs git to add buckets. Installing git with Scoop ...",
+"Scoop c\u1ea7n git \u0111\u1ec3 th\u00eam bucket. \u0110ang c\u00e0i git b\u1eb1ng Scoop ...",
+"Adding Scoop bucket: {0}",
+"\u0110ang th\u00eam bucket Scoop: {0}",
+"Not run: Scoop could not be installed",
+"Ch\u01b0a ch\u1ea1y: kh\u00f4ng c\u00e0i \u0111\u01b0\u1ee3c Scoop",
+"Summary",
+"T\u1ed5ng k\u1ebft",
+"{0} of {1} package(s) failed. Log: {2}",
+"{0}/{1} g\u00f3i b\u1ecb l\u1ed7i. Nh\u1eadt k\u00fd: {2}",
+"All {0} package(s) finished successfully. Log: {1}",
+"C\u1ea3 {0} g\u00f3i \u0111\u00e3 ho\u00e0n t\u1ea5t th\u00e0nh c\u00f4ng. Nh\u1eadt k\u00fd: {1}",
+"Chocolatey - Batch Installer",
+"Chocolatey - C\u00e0i h\u00e0ng lo\u1ea1t",
+"Some Chocolatey packages failed (see above). Press Enter to close this window",
+"M\u1ed9t s\u1ed1 g\u00f3i Chocolatey b\u1ecb l\u1ed7i (xem \u1edf tr\u00ean). Nh\u1ea5n Enter \u0111\u1ec3 \u0111\u00f3ng c\u1eeda s\u1ed5 n\u00e0y",
+"up to {0}",
+"t\u1ed1i \u0111a {0}",
+"Today",
+"H\u00f4m nay",
+"Yesterday",
+"H\u00f4m qua",
+"{0} days ago",
+"{0} ng\u00e0y tr\u01b0\u1edbc",
+"{0} months ago",
+"{0} th\u00e1ng tr\u01b0\u1edbc",
+"{0} years ago",
+"{0} n\u0103m tr\u01b0\u1edbc",
+"The path is not valid",
+"\u0110\u01b0\u1eddng d\u1eabn kh\u00f4ng h\u1ee3p l\u1ec7",
+"The folder could not be opened",
+"Kh\u00f4ng m\u1edf \u0111\u01b0\u1ee3c th\u01b0 m\u1ee5c",
+"Not a folder on a local drive",
+"Kh\u00f4ng ph\u1ea3i th\u01b0 m\u1ee5c tr\u00ean \u1ed5 \u0111\u0129a c\u1ee7a m\u00e1y n\u00e0y",
+"It holds {0}",
+"B\u00ean trong c\u00f3 {0}",
+"It is a Windows system folder",
+"\u0110\u00e2y l\u00e0 th\u01b0 m\u1ee5c h\u1ec7 th\u1ed1ng c\u1ee7a Windows",
+"In use: {0}",
+"\u0110ang \u0111\u01b0\u1ee3c s\u1eed d\u1ee5ng: {0}",
+"It is a link",
+"\u0110\u00e2y l\u00e0 m\u1ed9t li\u00ean k\u1ebft",
+"It is now named {0}: {1}",
+"Th\u01b0 m\u1ee5c hi\u1ec7n c\u00f3 t\u00ean {0}: {1}",
+"Cancelled",
+"\u0110\u00e3 h\u1ee7y",
+"The Recycle Bin did not accept it (code {0})",
+"Th\u00f9ng r\u00e1c kh\u00f4ng nh\u1eadn m\u1ee5c n\u00e0y (m\u00e3 {0})",
+"Unfinished cleanup",
+"L\u1ea7n d\u1ecdn d\u1edf dang",
+"Python environment",
+"M\u00f4i tr\u01b0\u1eddng Python",
+"Python caches",
+"Cache Python",
+"Python test environments",
+"M\u00f4i tr\u01b0\u1eddng ki\u1ec3m th\u1eed Python",
+"Rust build (target)",
+"B\u1ea3n build Rust (target)",
+"Maven build (target)",
+"B\u1ea3n build Maven (target)",
+"Gradle project cache",
+"Cache d\u1ef1 \u00e1n Gradle",
+"Dart tool cache",
+"Cache c\u00f4ng c\u1ee5 Dart",
+"Web framework cache",
+"Cache framework web",
+".NET build (bin, obj)",
+"B\u1ea3n build .NET (bin, obj)",
+"Build output",
+"K\u1ebft qu\u1ea3 build",
+"uv cache",
+"Cache uv",
+"Automatic",
+"T\u1ef1 c\u00f3 l\u1ea1i",
+"Packages are downloaded again when needed. Files that a .venv on the same drive still uses stay on disk, so less space may be freed.",
+"G\u00f3i s\u1ebd \u0111\u01b0\u1ee3c t\u1ea3i l\u1ea1i khi c\u1ea7n. File m\u00e0 m\u1ed9t .venv tr\u00ean c\u00f9ng \u1ed5 c\u00f2n d\u00f9ng v\u1eabn n\u1eb1m tr\u00ean \u0111\u0129a, n\u00ean dung l\u01b0\u1ee3ng thu h\u1ed3i c\u00f3 th\u1ec3 \u00edt h\u01a1n.",
+"pip cache",
+"Cache pip",
+"Packages are downloaded again when needed.",
+"G\u00f3i s\u1ebd \u0111\u01b0\u1ee3c t\u1ea3i l\u1ea1i khi c\u1ea7n.",
+"Poetry cache",
+"Cache Poetry",
+"Virtual environments made by Poetry are kept.",
+"M\u00f4i tr\u01b0\u1eddng \u1ea3o do Poetry t\u1ea1o \u0111\u01b0\u1ee3c gi\u1eef l\u1ea1i.",
+"pre-commit hooks",
+"Hook c\u1ee7a pre-commit",
+"Hooks are installed again on the next commit, which needs internet.",
+"Hook \u0111\u01b0\u1ee3c c\u00e0i l\u1ea1i \u1edf l\u1ea7n commit ti\u1ebfp theo, c\u1ea7n c\u00f3 m\u1ea1ng.",
+"npm cache",
+"Cache npm",
+"npx packages",
+"G\u00f3i c\u1ee7a npx",
+"Reinstall",
+"C\u00e0i l\u1ea1i",
+"Tools started with npx, including MCP servers. Close programs that use them first; npx downloads them again.",
+"C\u00f4ng c\u1ee5 ch\u1ea1y b\u1eb1ng npx, g\u1ed3m c\u1ea3 m\u00e1y ch\u1ee7 MCP. H\u00e3y \u0111\u00f3ng c\u00e1c ch\u01b0\u01a1ng tr\u00ecnh \u0111ang d\u00f9ng ch\u00fang tr\u01b0\u1edbc; npx s\u1ebd t\u1ea3i l\u1ea1i.",
+"Yarn cache",
+"Cache Yarn",
+"pnpm metadata cache",
+"Cache th\u00f4ng tin g\u00f3i pnpm",
+"Package information is downloaded again when needed.",
+"Th\u00f4ng tin g\u00f3i s\u1ebd \u0111\u01b0\u1ee3c t\u1ea3i l\u1ea1i khi c\u1ea7n.",
+"Bun cache",
+"Cache Bun",
+"Deno cache",
+"Cache Deno",
+"Modules are downloaded again when needed. Saved local storage is kept.",
+"Module s\u1ebd \u0111\u01b0\u1ee3c t\u1ea3i l\u1ea1i khi c\u1ea7n. D\u1eef li\u1ec7u local storage \u0111\u00e3 l\u01b0u \u0111\u01b0\u1ee3c gi\u1eef l\u1ea1i.",
+"Cargo registry and git checkouts",
+"Registry v\u00e0 b\u1ea3n git c\u1ee7a Cargo",
+"Crates are downloaded again on the next build. Installed programs are kept.",
+"Crate \u0111\u01b0\u1ee3c t\u1ea3i l\u1ea1i \u1edf l\u1ea7n build ti\u1ebfp theo. Ch\u01b0\u01a1ng tr\u00ecnh \u0111\u00e3 c\u00e0i \u0111\u01b0\u1ee3c gi\u1eef l\u1ea1i.",
+"The next build is slower.",
+"L\u1ea7n build ti\u1ebfp theo s\u1ebd ch\u1eadm h\u01a1n.",
+"Go build cache",
+"Cache build c\u1ee7a Go",
+"Go modules",
+"Module Go",
+"Modules are downloaded again on the next build.",
+"Module \u0111\u01b0\u1ee3c t\u1ea3i l\u1ea1i \u1edf l\u1ea7n build ti\u1ebfp theo.",
+"Gradle caches",
+"Cache Gradle",
+"Gradle and its dependencies are downloaded again on the next build.",
+"Gradle v\u00e0 c\u00e1c g\u00f3i ph\u1ee5 thu\u1ed9c \u0111\u01b0\u1ee3c t\u1ea3i l\u1ea1i \u1edf l\u1ea7n build ti\u1ebfp theo.",
+"Maven repository",
+"Kho Maven",
+"Check first",
+"Ki\u1ec3m tra tr\u01b0\u1edbc",
+"Downloads come back by themselves, but packages you made with \"mvn install\" exist only here.",
+"G\u00f3i t\u1ea3i v\u1ec1 s\u1ebd t\u1ef1 c\u00f3 l\u1ea1i, nh\u01b0ng g\u00f3i b\u1ea1n t\u1ea1o b\u1eb1ng \"mvn install\" ch\u1ec9 c\u00f3 \u1edf \u0111\u00e2y.",
+"NuGet packages",
+"G\u00f3i NuGet",
+"Packages are restored on the next build.",
+"G\u00f3i \u0111\u01b0\u1ee3c kh\u00f4i ph\u1ee5c \u1edf l\u1ea7n build ti\u1ebfp theo.",
+"NuGet download cache",
+"Cache t\u1ea3i v\u1ec1 c\u1ee7a NuGet",
+"Composer cache",
+"Cache Composer",
+"Dart and Flutter packages",
+"G\u00f3i Dart v\u00e0 Flutter",
+"Run \"flutter pub get\" or \"dart pub get\" in each project afterwards.",
+"Sau \u0111\u00f3 ch\u1ea1y \"flutter pub get\" ho\u1eb7c \"dart pub get\" trong t\u1eebng d\u1ef1 \u00e1n.",
+"vcpkg binary cache",
+"Cache nh\u1ecb ph\u00e2n c\u1ee7a vcpkg",
+"Libraries are compiled again when needed, which can take long.",
+"Th\u01b0 vi\u1ec7n s\u1ebd \u0111\u01b0\u1ee3c bi\u00ean d\u1ecbch l\u1ea1i khi c\u1ea7n, c\u00f3 th\u1ec3 m\u1ea5t nhi\u1ec1u th\u1eddi gian.",
+"Scoop downloads",
+"File t\u1ea3i v\u1ec1 c\u1ee7a Scoop",
+"Installers of apps that are already installed.",
+"B\u1ed9 c\u00e0i c\u1ee7a nh\u1eefng \u1ee9ng d\u1ee5ng \u0111\u00e3 c\u00e0i xong.",
+"Chocolatey downloads",
+"File t\u1ea3i v\u1ec1 c\u1ee7a Chocolatey",
+"winget downloads",
+"File t\u1ea3i v\u1ec1 c\u1ee7a winget",
+"VS Code cache",
+"Cache VS Code",
+"Settings, extensions and unsaved files are kept. Close VS Code first.",
+"C\u00e0i \u0111\u1eb7t, ti\u1ec7n \u00edch m\u1edf r\u1ed9ng v\u00e0 file ch\u01b0a l\u01b0u \u0111\u01b0\u1ee3c gi\u1eef l\u1ea1i. H\u00e3y \u0111\u00f3ng VS Code tr\u01b0\u1edbc.",
+"VS Code Insiders cache",
+"Cache VS Code Insiders",
+"Cursor cache",
+"Cache Cursor",
+"Settings, extensions and chats are kept. Close Cursor first.",
+"C\u00e0i \u0111\u1eb7t, ti\u1ec7n \u00edch m\u1edf r\u1ed9ng v\u00e0 c\u00e1c \u0111o\u1ea1n chat \u0111\u01b0\u1ee3c gi\u1eef l\u1ea1i. H\u00e3y \u0111\u00f3ng Cursor tr\u01b0\u1edbc.",
+"VS Code C++ index",
+"Ch\u1ec9 m\u1ee5c C++ c\u1ee7a VS Code",
+"IntelliSense builds it again.",
+"IntelliSense s\u1ebd t\u1ea1o l\u1ea1i.",
+"JetBrains caches",
+"Cache JetBrains",
+"The IDE indexes projects again. Settings and Local History are kept. Close the IDE first.",
+"IDE s\u1ebd l\u1eadp ch\u1ec9 m\u1ee5c l\u1ea1i c\u00e1c d\u1ef1 \u00e1n. C\u00e0i \u0111\u1eb7t v\u00e0 Local History \u0111\u01b0\u1ee3c gi\u1eef l\u1ea1i. H\u00e3y \u0111\u00f3ng IDE tr\u01b0\u1edbc.",
+"Electron downloads",
+"File t\u1ea3i v\u1ec1 c\u1ee7a Electron",
+"Downloaded again on the next install or build.",
+"\u0110\u01b0\u1ee3c t\u1ea3i l\u1ea1i \u1edf l\u1ea7n c\u00e0i ho\u1eb7c build ti\u1ebfp theo.",
+"Playwright browsers",
+"Tr\u00ecnh duy\u1ec7t c\u1ee7a Playwright",
+"Run \"playwright install\" afterwards.",
+"Sau \u0111\u00f3 ch\u1ea1y \"playwright install\".",
+"Puppeteer browsers",
+"Tr\u00ecnh duy\u1ec7t c\u1ee7a Puppeteer",
+"Run \"npx puppeteer browsers install\" afterwards.",
+"Sau \u0111\u00f3 ch\u1ea1y \"npx puppeteer browsers install\".",
+"Run \"npx cypress install\" afterwards.",
+"Sau \u0111\u00f3 ch\u1ea1y \"npx cypress install\".",
+"Downloaded again the next time code asks for it. Gated models need access again.",
+"\u0110\u01b0\u1ee3c t\u1ea3i l\u1ea1i khi code c\u1ea7n \u0111\u1ebfn. Model gi\u1edbi h\u1ea1n truy c\u1eadp ph\u1ea3i \u0111\u01b0\u1ee3c c\u1ea5p quy\u1ec1n l\u1ea1i.",
+"Hugging Face transfer cache",
+"Cache truy\u1ec1n t\u1ea3i c\u1ee7a Hugging Face",
+"Only speeds up later downloads.",
+"Ch\u1ec9 gi\u00fap c\u00e1c l\u1ea7n t\u1ea3i sau nhanh h\u01a1n.",
+"PyTorch models",
+"Model PyTorch",
+"Downloaded again the next time code asks for it.",
+"\u0110\u01b0\u1ee3c t\u1ea3i l\u1ea1i khi code c\u1ea7n \u0111\u1ebfn.",
+"Whisper models",
+"Model Whisper",
+"Downloaded again the next time Whisper runs.",
+"\u0110\u01b0\u1ee3c t\u1ea3i l\u1ea1i khi Whisper ch\u1ea1y l\u1ea7n t\u1edbi.",
+"Ollama models (all)",
+"Model Ollama (t\u1ea5t c\u1ea3)",
+"Removes every model, also ones you built from a Modelfile. For one model, use \"ollama rm <name>\". Quit Ollama first.",
+"X\u00f3a m\u1ecdi model, k\u1ec3 c\u1ea3 model b\u1ea1n t\u1ea1o t\u1eeb Modelfile. Mu\u1ed1n x\u00f3a m\u1ed9t model, h\u00e3y d\u00f9ng \"ollama rm <name>\". Tho\u00e1t Ollama tr\u01b0\u1edbc.",
+"Download it again in LM Studio. Models you added yourself exist only here.",
+"T\u1ea3i l\u1ea1i trong LM Studio. Model do b\u1ea1n t\u1ef1 th\u00eam ch\u1ec9 c\u00f3 \u1edf \u0111\u00e2y.",
+"pnpm store (unused packages)",
+"Kho pnpm (g\u00f3i kh\u00f4ng d\u00f9ng)",
+"Runs \"pnpm store prune\", which removes only packages that no project uses.",
+"Ch\u1ea1y \"pnpm store prune\", ch\u1ec9 x\u00f3a nh\u1eefng g\u00f3i m\u00e0 kh\u00f4ng d\u1ef1 \u00e1n n\u00e0o d\u00f9ng.",
+"Project folder not found: {0}",
+"Kh\u00f4ng t\u00ecm th\u1ea5y th\u01b0 m\u1ee5c d\u1ef1 \u00e1n: {0}",
+"Made again the next time you build or run the project.",
+"\u0110\u01b0\u1ee3c t\u1ea1o l\u1ea1i \u1edf l\u1ea7n t\u1edbi b\u1ea1n build ho\u1eb7c ch\u1ea1y d\u1ef1 \u00e1n.",
+"Run \"npm install\" (or pnpm, yarn, bun) in the project before you use it again.",
+"Ch\u1ea1y \"npm install\" (ho\u1eb7c pnpm, yarn, bun) trong d\u1ef1 \u00e1n tr\u01b0\u1edbc khi d\u00f9ng l\u1ea1i.",
+"Create it again with \"uv sync\" or \"pip install\" before you use the project. Scheduled scripts that use this environment stop working until then.",
+"T\u1ea1o l\u1ea1i b\u1eb1ng \"uv sync\" ho\u1eb7c \"pip install\" tr\u01b0\u1edbc khi d\u00f9ng d\u1ef1 \u00e1n. C\u00e1c script ch\u1ea1y theo l\u1ecbch d\u00f9ng m\u00f4i tr\u01b0\u1eddng n\u00e0y s\u1ebd ng\u1eebng ho\u1ea1t \u0111\u1ed9ng cho \u0111\u1ebfn l\u00fac \u0111\u00f3.",
+"No requirements file or pyproject.toml next to it, so the list of installed packages exists only here.",
+"B\u00ean c\u1ea1nh kh\u00f4ng c\u00f3 file requirements hay pyproject.toml, n\u00ean danh s\u00e1ch g\u00f3i \u0111\u00e3 c\u00e0i ch\u1ec9 c\u00f3 \u1edf \u0111\u00e2y.",
+"Git ignores it, so it looks generated. Make sure nothing in it was made by hand or is being served.",
+"Git b\u1ecf qua th\u01b0 m\u1ee5c n\u00e0y n\u00ean c\u00f3 v\u1ebb n\u00f3 \u0111\u01b0\u1ee3c t\u1ea1o t\u1ef1 \u0111\u1ed9ng. H\u00e3y ch\u1eafc ch\u1eafn b\u00ean trong kh\u00f4ng c\u00f3 g\u00ec l\u00e0m th\u1ee7 c\u00f4ng ho\u1eb7c \u0111ang \u0111\u01b0\u1ee3c d\u00f9ng \u0111\u1ec3 ch\u1ea1y web.",
+"Git ignores it. Make sure no program is run from the bin folder.",
+"Git b\u1ecf qua th\u01b0 m\u1ee5c n\u00e0y. H\u00e3y ch\u1eafc ch\u1eafn kh\u00f4ng c\u00f3 ch\u01b0\u01a1ng tr\u00ecnh n\u00e0o ch\u1ea1y t\u1eeb th\u01b0 m\u1ee5c bin.",
+"Left by an earlier cleanup that was interrupted.",
+"C\u00f2n s\u00f3t t\u1eeb m\u1ed9t l\u1ea7n d\u1ecdn tr\u01b0\u1edbc b\u1ecb gi\u00e1n \u0111o\u1ea1n.",
+"Git could not confirm that no tracked file is inside.",
+"Git kh\u00f4ng x\u00e1c nh\u1eadn \u0111\u01b0\u1ee3c r\u1eb1ng b\u00ean trong kh\u00f4ng c\u00f3 file \u0111ang theo d\u00f5i.",
+"{0} folders in {1}",
+"{0} th\u01b0 m\u1ee5c trong {1}",
+"Docker was skipped: it is connected to {0}, not to this PC.",
+"\u0110\u00e3 b\u1ecf qua Docker: n\u00f3 \u0111ang k\u1ebft n\u1ed1i t\u1edbi {0}, kh\u00f4ng ph\u1ea3i m\u00e1y n\u00e0y.",
+"Docker is installed but not running. Start Docker Desktop and scan again to include images and build cache.",
+"\u0110\u00e3 c\u00e0i Docker nh\u01b0ng Docker ch\u01b0a ch\u1ea1y. M\u1edf Docker Desktop r\u1ed3i qu\u00e9t l\u1ea1i \u0111\u1ec3 t\u00ednh c\u1ea3 image v\u00e0 cache build.",
+"Docker build cache",
+"Cache build c\u1ee7a Docker",
+"The next image build is slower.",
+"L\u1ea7n build image ti\u1ebfp theo s\u1ebd ch\u1eadm h\u01a1n.",
+"Docker images without a container",
+"Image Docker kh\u00f4ng c\u00f3 container",
+"Images that no container uses. Pull or build them again when needed; images you built yourself and never pushed are lost.",
+"Image m\u00e0 kh\u00f4ng container n\u00e0o d\u00f9ng. H\u00e3y pull ho\u1eb7c build l\u1ea1i khi c\u1ea7n; image b\u1ea1n t\u1ef1 build m\u00e0 ch\u01b0a push s\u1ebd m\u1ea5t.",
+"Stopped Docker containers",
+"Container Docker \u0111\u00e3 d\u1eebng",
+"Files written inside a stopped container are lost. Volumes are kept.",
+"File ghi b\u00ean trong container \u0111\u00e3 d\u1eebng s\u1ebd m\u1ea5t. Volume \u0111\u01b0\u1ee3c gi\u1eef l\u1ea1i.",
+"WSL disk: {0}",
+"\u0110\u0129a WSL: {0}",
+"Docker Desktop disk",
+"\u0110\u0129a c\u1ee7a Docker Desktop",
+"{0} cannot be compacted here: its path has characters diskpart may not read ({1}).",
+"Kh\u00f4ng th\u1ec3 thu nh\u1ecf {0} t\u1ea1i \u0111\u00e2y: \u0111\u01b0\u1eddng d\u1eabn c\u00f3 k\u00fd t\u1ef1 m\u00e0 diskpart c\u00f3 th\u1ec3 kh\u00f4ng \u0111\u1ecdc \u0111\u01b0\u1ee3c ({1}).",
+"Gives space that Linux no longer uses back to Windows. No files are deleted. Stops WSL and everything running in it, needs an admin prompt, and can take several minutes. Clean inside Linux or Docker first.",
+"Tr\u1ea3 l\u1ea1i cho Windows ph\u1ea7n dung l\u01b0\u1ee3ng m\u00e0 Linux kh\u00f4ng c\u00f2n d\u00f9ng. Kh\u00f4ng file n\u00e0o b\u1ecb x\u00f3a. Thao t\u00e1c n\u00e0y d\u1eebng WSL v\u00e0 m\u1ecdi th\u1ee9 ch\u1ea1y trong \u0111\u00f3, c\u1ea7n quy\u1ec1n qu\u1ea3n tr\u1ecb v\u00e0 c\u00f3 th\u1ec3 m\u1ea5t v\u00e0i ph\u00fat. H\u00e3y d\u1ecdn b\u00ean trong Linux ho\u1eb7c Docker tr\u01b0\u1edbc.",
+"Compact virtual disks - Winsoft",
+"Thu nh\u1ecf \u0111\u0129a \u1ea3o - Winsoft",
+"Compacting {0} ...",
+"\u0110ang thu nh\u1ecf {0} ...",
+"Cleaned",
+"\u0110\u00e3 d\u1ecdn",
+"Stopped after 30 minutes",
+"\u0110\u00e3 d\u1eebng sau 30 ph\u00fat",
+"Failed (exit {0})",
+"L\u1ed7i (m\u00e3 tho\u00e1t {0})",
+"In Recycle Bin",
+"\u0110\u00e3 v\u00e0o Th\u00f9ng r\u00e1c",
+"Stopped",
+"\u0110\u00e3 d\u1eebng",
+"Partly cleaned, {0} skipped. {1}",
+"M\u1edbi d\u1ecdn \u0111\u01b0\u1ee3c m\u1ed9t ph\u1ea7n, b\u1ecf qua {0}. {1}",
+"Not cleaned. {0}",
+"Ch\u01b0a d\u1ecdn. {0}",
+"Failed: {0}",
+"L\u1ed7i: {0}",
+"{0}: marking free space",
+"{0}: \u0111ang \u0111\u00e1nh d\u1ea5u v\u00f9ng tr\u1ed1ng",
+"Stopping WSL",
+"\u0110ang d\u1eebng WSL",
+"Compacting virtual disks (see the administrator window)",
+"\u0110ang thu nh\u1ecf \u0111\u0129a \u1ea3o (xem c\u1eeda s\u1ed5 qu\u1ea3n tr\u1ecb)",
+"Compacted",
+"\u0110\u00e3 thu nh\u1ecf",
+"No space to give back, or the disk was in use",
+"Kh\u00f4ng c\u00f3 dung l\u01b0\u1ee3ng \u0111\u1ec3 tr\u1ea3 l\u1ea1i, ho\u1eb7c \u0111\u0129a \u0111ang \u0111\u01b0\u1ee3c d\u00f9ng",
+"Not compacted: {0}",
+"Ch\u01b0a thu nh\u1ecf: {0}",
+"Computer",
+"M\u00e1y t\u00ednh",
+"User",
+"Ng\u01b0\u1eddi d\u00f9ng",
+"Security",
+"B\u1ea3o m\u1eadt",
+"Audit",
+"Ki\u1ec3m tra (audit)",
+"Incomplete",
+"Ch\u01b0a \u0111\u1ea7y \u0111\u1ee7",
+"No settings",
+"Kh\u00f4ng c\u00f3 thi\u1ebft l\u1eadp",
+"The folder {0} already exists.",
+"Th\u01b0 m\u1ee5c {0} \u0111\u00e3 t\u1ed3n t\u1ea1i.",
+"Backup {0}",
+"B\u1ea3n sao l\u01b0u {0}",
+"Backing up to {0}",
+"\u0110ang sao l\u01b0u v\u00e0o {0}",
+"LGPO backup failed with exit code {0}. See lgpo_backup.log in {1}",
+"LGPO sao l\u01b0u b\u1ecb l\u1ed7i v\u1edbi m\u00e3 tho\u00e1t {0}. Xem lgpo_backup.log trong {1}",
+"LGPO made no backup folder in {0}",
+"LGPO kh\u00f4ng t\u1ea1o th\u01b0 m\u1ee5c sao l\u01b0u n\u00e0o trong {0}",
+"LGPO.exe has no valid Microsoft signature.",
+"LGPO.exe kh\u00f4ng c\u00f3 ch\u1eef k\u00fd h\u1ee3p l\u1ec7 c\u1ee7a Microsoft.",
+"Backup saved.",
+"\u0110\u00e3 l\u01b0u b\u1ea3n sao l\u01b0u.",
+"Backup not found: {0}",
+"Kh\u00f4ng t\u00ecm th\u1ea5y b\u1ea3n sao l\u01b0u: {0}",
+"Before restoring",
+"Tr\u01b0\u1edbc khi kh\u00f4i ph\u1ee5c",
+"Restoring {0}",
+"\u0110ang kh\u00f4i ph\u1ee5c {0}",
+"LGPO restore failed with exit code {0}.",
+"LGPO kh\u00f4i ph\u1ee5c b\u1ecb l\u1ed7i v\u1edbi m\u00e3 tho\u00e1t {0}.",
+"Refreshing policy",
+"\u0110ang l\u00e0m m\u1edbi ch\u00ednh s\u00e1ch",
+"Policy restored.",
+"\u0110\u00e3 kh\u00f4i ph\u1ee5c ch\u00ednh s\u00e1ch.",
+"Policy restored, but gpupdate ended with code {0}.",
+"\u0110\u00e3 kh\u00f4i ph\u1ee5c ch\u00ednh s\u00e1ch, nh\u01b0ng gpupdate k\u1ebft th\u00fac v\u1edbi m\u00e3 {0}.",
+"LGPO.exe is not in the downloaded file.",
+"Trong file t\u1ea3i v\u1ec1 kh\u00f4ng c\u00f3 LGPO.exe.",
+"The downloaded LGPO.exe has no valid Microsoft signature.",
+"LGPO.exe v\u1eeba t\u1ea3i v\u1ec1 kh\u00f4ng c\u00f3 ch\u1eef k\u00fd h\u1ee3p l\u1ec7 c\u1ee7a Microsoft.",
+"Not complete",
+"Ch\u01b0a \u0111\u1ea7y \u0111\u1ee7",
+"Windows did not give all details: {0}",
+"Windows kh\u00f4ng cung c\u1ea5p \u0111\u1ee7 th\u00f4ng tin: {0}",
+"Name",
+"T\u00ean",
+"Model",
+"Model m\u00e1y",
+"Desktop",
+"M\u00e1y t\u00ednh \u0111\u1ec3 b\u00e0n",
+"Laptop or tablet",
+"Laptop ho\u1eb7c m\u00e1y t\u00ednh b\u1ea3ng",
+"Workstation",
+"M\u00e1y tr\u1ea1m",
+"Server",
+"M\u00e1y ch\u1ee7",
+"Small office server",
+"M\u00e1y ch\u1ee7 v\u0103n ph\u00f2ng nh\u1ecf",
+"Type",
+"Lo\u1ea1i",
+"Domain",
+"Mi\u1ec1n (domain)",
+"Workgroup",
+"Nh\u00f3m (workgroup)",
+"Motherboard",
+"Bo m\u1ea1ch ch\u1ee7",
+"Serial number",
+"S\u1ed1 s\u00ea-ri",
+"Battery",
+"Pin",
+"{0}% charged",
+"C\u00f2n {0}%",
+"Edition",
+"Phi\u00ean b\u1ea3n Windows",
+"Version",
+"Phi\u00ean b\u1ea3n",
+"Build",
+"B\u1ea3n d\u1ef1ng",
+"Architecture",
+"Ki\u1ebfn tr\u00fac",
+"Installed on",
+"Ng\u00e0y c\u00e0i",
+"{0} d {1} h",
+"{0} ng\u00e0y {1} gi\u1edd",
+"{0} h {1} min",
+"{0} gi\u1edd {1} ph\u00fat",
+"Running for",
+"\u0110\u00e3 ch\u1ea1y",
+"{0} (since {1})",
+"{0} (t\u1eeb {1})",
+"On",
+"B\u1eadt",
+"Off",
+"T\u1eaft",
+"Not supported (legacy BIOS mode)",
+"Kh\u00f4ng h\u1ed7 tr\u1ee3 (ch\u1ebf \u0111\u1ed9 BIOS c\u0169)",
+"Not found",
+"Kh\u00f4ng t\u00ecm th\u1ea5y",
+"Processor",
+"B\u1ed9 x\u1eed l\u00fd",
+"Cores",
+"Nh\u00e2n",
+"{0} cores, {1} threads",
+"{0} nh\u00e2n, {1} lu\u1ed3ng",
+"Base speed",
+"T\u1ed1c \u0111\u1ed9 c\u01a1 b\u1ea3n",
+"L3 cache",
+"Cache L3",
+"Virtualization",
+"\u1ea2o h\u00f3a",
+"Memory",
+"B\u1ed9 nh\u1edb (RAM)",
+"Total",
+"T\u1ed5ng",
+"{0} ({1} usable)",
+"{0} (d\u00f9ng \u0111\u01b0\u1ee3c {1})",
+"Usable",
+"D\u00f9ng \u0111\u01b0\u1ee3c",
+"In use",
+"\u0110ang d\u00f9ng",
+"{0} of {1}",
+"{0} tr\u00ean {1}",
+"Slots",
+"Khe c\u1eafm",
+"{0} of {1} used",
+"\u0110\u00e3 d\u00f9ng {0}/{1}",
+"Module {0}",
+"Thanh {0}",
+"Graphics",
+"\u0110\u1ed3 h\u1ecda",
+"Adapter",
+"Thi\u1ebft b\u1ecb",
+"Video memory",
+"B\u1ed9 nh\u1edb \u0111\u1ed3 h\u1ecda",
+"Display",
+"M\u00e0n h\u00ecnh",
+"Storage",
+"L\u01b0u tr\u1eef",
+"SD card",
+"Th\u1ebb SD",
+"Virtual",
+"\u1ea2o",
+"Virtual file",
+"File \u1ea3o",
+"healthy",
+"t\u1ed1t",
+"WARNING",
+"C\u1ea2NH B\u00c1O",
+"UNHEALTHY",
+"C\u00d3 L\u1ed6I",
+"Disk {0}",
+"\u0110\u0129a {0}",
+"Drive {0}",
+"\u1ed4 {0}",
+"{0} free of {1} ({2}{3})",
+"Tr\u1ed1ng {0} tr\u00ean {1} ({2}{3})",
+"Network",
+"M\u1ea1ng",
+"Status",
+"Tr\u1ea1ng th\u00e1i",
+"No network connection found",
+"Kh\u00f4ng c\u00f3 k\u1ebft n\u1ed1i m\u1ea1ng",
+"Network: {0}",
+"M\u1ea1ng: {0}",
+"Link speed",
+"T\u1ed1c \u0111\u1ed9 k\u1ebft n\u1ed1i",
+"IPv4 address",
+"\u0110\u1ecba ch\u1ec9 IPv4",
+"IPv6 address",
+"\u0110\u1ecba ch\u1ec9 IPv6",
+"DNS servers",
+"M\u00e1y ch\u1ee7 DNS",
+"MAC address",
+"\u0110\u1ecba ch\u1ec9 MAC",
+"Windows 10 already has the classic menu.",
+"Windows 10 \u0111\u00e3 c\u00f3 s\u1eb5n menu c\u1ed5 \u0111i\u1ec3n.",
+"Open PowerShell Here",
+"M\u1edf PowerShell t\u1ea1i \u0111\u00e2y",
+"Open CMD Here",
+"M\u1edf CMD t\u1ea1i \u0111\u00e2y",
+"Windows already has this entry.",
+"Windows \u0111\u00e3 c\u00f3 s\u1eb5n m\u1ee5c n\u00e0y.",
+"You chose a default app for .ps1 files, and Windows lets only you change that (Settings > Apps > Default apps).",
+"B\u1ea1n \u0111\u00e3 ch\u1ecdn \u1ee9ng d\u1ee5ng m\u1eb7c \u0111\u1ecbnh cho file .ps1, v\u00e0 Windows ch\u1ec9 cho ch\u00ednh b\u1ea1n \u0111\u1ed5i (Settings > Apps > Default apps).",
+"Run and keep the window open",
+"Ch\u1ea1y v\u00e0 gi\u1eef c\u1eeda s\u1ed5 m\u1edf",
+"Only Windows 11 has Spotlight on the desktop.",
+"Ch\u1ec9 Windows 11 m\u1edbi c\u00f3 Spotlight tr\u00ean m\u00e0n h\u00ecnh n\u1ec1n.",
+"Could not be read: {0}",
+"Kh\u00f4ng \u0111\u1ecdc \u0111\u01b0\u1ee3c: {0}",
+"{0}: Windows did not keep the change",
+"{0}: Windows kh\u00f4ng gi\u1eef l\u1ea1i thay \u0111\u1ed5i",
+"Classic right-click menu",
+"Menu chu\u1ed9t ph\u1ea3i c\u1ed5 \u0111i\u1ec3n",
+"Shows the full menu at once, without \"Show more options\".",
+"Hi\u1ec7n \u0111\u1ea7y \u0111\u1ee7 menu ngay, kh\u00f4ng c\u1ea7n \"Show more options\".",
+"Show file extensions",
+"Hi\u1ec7n \u0111u\u00f4i file",
+"Shows \"invoice.pdf.exe\" instead of \"invoice.pdf\", so a disguised program is easier to spot.",
+"Hi\u1ec7n \"invoice.pdf.exe\" thay v\u00ec \"invoice.pdf\", n\u00ean d\u1ec5 nh\u1eadn ra ch\u01b0\u01a1ng tr\u00ecnh gi\u1ea3 d\u1ea1ng h\u01a1n.",
+"Show hidden files",
+"Hi\u1ec7n file \u1ea9n",
+"Protected Windows system files stay hidden.",
+"File h\u1ec7 th\u1ed1ng \u0111\u01b0\u1ee3c Windows b\u1ea3o v\u1ec7 v\u1eabn b\u1ecb \u1ea9n.",
+"Open Explorer to This PC",
+"M\u1edf Explorer v\u00e0o This PC",
+"New Explorer windows start at This PC with your drives, instead of Home or Quick access.",
+"C\u1eeda s\u1ed5 Explorer m\u1edbi m\u1edf v\u00e0o This PC v\u1edbi c\u00e1c \u1ed5 \u0111\u0129a, thay v\u00ec Home ho\u1eb7c Quick access.",
+"Right-click menu",
+"Menu chu\u1ed9t ph\u1ea3i",
+"When you right-click an empty spot in a folder or on the desktop. In the new Windows 11 menu it is under \"Show more options\".",
+"Khi b\u1ea1n b\u1ea5m chu\u1ed9t ph\u1ea3i v\u00e0o ch\u1ed7 tr\u1ed1ng trong th\u01b0 m\u1ee5c ho\u1eb7c tr\u00ean m\u00e0n h\u00ecnh n\u1ec1n. V\u1edbi menu m\u1edbi c\u1ee7a Windows 11, m\u1ee5c n\u00e0y n\u1eb1m trong \"Show more options\".",
+"Brings the entry back when it is missing.",
+"\u0110\u01b0a m\u1ee5c n\u00e0y tr\u1edf l\u1ea1i khi b\u1ecb thi\u1ebfu.",
+"Makes an empty .ps1 file. Windows shows it under its own name for the file type.",
+"T\u1ea1o m\u1ed9t file .ps1 tr\u1ed1ng. Windows hi\u1ec7n m\u1ee5c n\u00e0y theo t\u00ean ri\u00eang c\u1ee7a lo\u1ea1i file.",
+"Double-click runs .ps1 files",
+"Nh\u1ea5p \u0111\u00fap \u0111\u1ec3 ch\u1ea1y file .ps1",
+"Careful: Windows opens scripts in an editor on purpose, so a script cannot run by accident. Unsigned scripts from the internet stay blocked.",
+"C\u1ea9n th\u1eadn: Windows c\u1ed1 \u00fd m\u1edf script b\u1eb1ng tr\u00ecnh so\u1ea1n th\u1ea3o \u0111\u1ec3 script kh\u00f4ng b\u1ecb ch\u1ea1y nh\u1ea7m. Script kh\u00f4ng c\u00f3 ch\u1eef k\u00fd t\u1ea3i t\u1eeb internet v\u1eabn b\u1ecb ch\u1eb7n.",
+"System",
+"H\u1ec7 th\u1ed1ng",
+"Long paths",
+"\u0110\u01b0\u1eddng d\u1eabn d\u00e0i",
+"Lets programs that support it use paths over 260 characters, for example Git, Python and Node.js. Restart those programs afterwards.",
+"Cho ph\u00e9p c\u00e1c ch\u01b0\u01a1ng tr\u00ecnh c\u00f3 h\u1ed7 tr\u1ee3 d\u00f9ng \u0111\u01b0\u1eddng d\u1eabn tr\u00ean 260 k\u00fd t\u1ef1, v\u00ed d\u1ee5 Git, Python v\u00e0 Node.js. Sau \u0111\u00f3 h\u00e3y kh\u1edfi \u0111\u1ed9ng l\u1ea1i c\u00e1c ch\u01b0\u01a1ng tr\u00ecnh n\u00e0y.",
+"Desktop and taskbar",
+"M\u00e0n h\u00ecnh n\u1ec1n v\u00e0 thanh t\u00e1c v\u1ee5",
+"Turn off Spotlight on the desktop",
+"T\u1eaft Spotlight tr\u00ean m\u00e0n h\u00ecnh n\u1ec1n",
+"Removes the \"Learn about this picture\" icon. If Spotlight is your wallpaper now, the Windows picture takes its place. To use Spotlight again, also choose it in Settings > Personalization > Background.",
+"B\u1ecf bi\u1ec3u t\u01b0\u1ee3ng \"Learn about this picture\". N\u1ebfu h\u00ecnh n\u1ec1n hi\u1ec7n t\u1ea1i l\u00e0 Spotlight, \u1ea3nh c\u1ee7a Windows s\u1ebd thay th\u1ebf. Mu\u1ed1n d\u00f9ng l\u1ea1i Spotlight, b\u1ea1n c\u0169ng c\u1ea7n ch\u1ecdn n\u00f3 trong Settings > Personalization > Background.",
+"Turn off Widgets and News and interests",
+"T\u1eaft Widgets v\u00e0 News and interests",
+"For every user of this PC. Uses the Windows policy, which Microsoft does not list for Home editions, so it may do nothing there.",
+"\u00c1p d\u1ee5ng cho m\u1ecdi ng\u01b0\u1eddi d\u00f9ng c\u1ee7a m\u00e1y n\u00e0y. D\u00f9ng ch\u00ednh s\u00e1ch c\u1ee7a Windows; Microsoft kh\u00f4ng ghi l\u00e0 c\u00f3 h\u1ed7 tr\u1ee3 b\u1ea3n Home, n\u00ean c\u00f3 th\u1ec3 kh\u00f4ng c\u00f3 t\u00e1c d\u1ee5ng tr\u00ean b\u1ea3n \u0111\u00f3.",
+"built in (v{0})",
+"c\u00f3 s\u1eb5n trong script (v{0})",
+"catalog: {0}",
+"danh m\u1ee5c: {0}",
+"winget is not installed, so package IDs cannot be checked.",
+"Ch\u01b0a c\u00e0i winget n\u00ean kh\u00f4ng ki\u1ec3m tra \u0111\u01b0\u1ee3c ID c\u1ee7a c\u00e1c g\u00f3i.",
+"NOT FOUND (exit 0x{0:X8})",
+"KH\u00d4NG T\u00ccM TH\u1ea4Y (m\u00e3 tho\u00e1t 0x{0:X8})",
+"{0} ({1}): winget show failed with 0x{2:X8}",
+"{0} ({1}): winget show b\u1ecb l\u1ed7i 0x{2:X8}",
+"pip, choco and scoop entries are not checked.",
+"C\u00e1c m\u1ee5c pip, choco v\u00e0 scoop kh\u00f4ng \u0111\u01b0\u1ee3c ki\u1ec3m tra.",
+"Catalog OK ({0}): {1} apps.",
+"Danh m\u1ee5c \u1ed5n ({0}): {1} \u1ee9ng d\u1ee5ng.",
+"{0} problem(s):",
+"{0} v\u1ea5n \u0111\u1ec1:",
+"Imported / Uncategorized",
+"\u0110\u00e3 nh\u1eadp / Ch\u01b0a ph\u00e2n lo\u1ea1i",
+"Could not load the app catalog:\\n{0}\\n\\nCatalog: {1}",
+"Kh\u00f4ng t\u1ea3i \u0111\u01b0\u1ee3c danh m\u1ee5c \u1ee9ng d\u1ee5ng:\\n{0}\\n\\nDanh m\u1ee5c: {1}",
+"Catalog Error",
+"L\u1ed7i danh m\u1ee5c",
+"{0} ticked",
+"\u0111\u00e3 ch\u1ecdn {0}",
+"This window already runs as administrator, so installs will too.",
+"C\u1eeda s\u1ed5 n\u00e0y \u0111ang ch\u1ea1y b\u1eb1ng quy\u1ec1n qu\u1ea3n tr\u1ecb, n\u00ean c\u00e1c l\u01b0\u1ee3t c\u00e0i c\u0169ng v\u1eady.",
+"All statuses",
+"M\u1ecdi tr\u1ea1ng th\u00e1i",
+"Not Installed",
+"Ch\u01b0a c\u00e0i",
+"Unknown",
+"Kh\u00f4ng r\u00f5",
+"All groups",
+"M\u1ecdi nh\u00f3m",
+"All tags",
+"M\u1ecdi th\u1ebb",
+"All sources",
+"M\u1ecdi ngu\u1ed3n",
+"Showing {0} of {1} apps  |  {2} installed  |  {3} ticked",
+"Hi\u1ec7n {0}/{1} \u1ee9ng d\u1ee5ng  |  \u0111\u00e3 c\u00e0i {2}  |  \u0111\u00e3 ch\u1ecdn {3}",
+"Install 1 app",
+"C\u00e0i 1 \u1ee9ng d\u1ee5ng",
+"Install {0} apps",
+"C\u00e0i {0} \u1ee9ng d\u1ee5ng",
+"{0} Chocolatey app(s) need one admin prompt",
+"{0} \u1ee9ng d\u1ee5ng Chocolatey c\u1ea7n xin quy\u1ec1n qu\u1ea3n tr\u1ecb m\u1ed9t l\u1ea7n",
+"{0} Scoop app(s) install for {1}",
+"{0} \u1ee9ng d\u1ee5ng Scoop \u0111\u01b0\u1ee3c c\u00e0i cho {1}",
+"{0} app(s) need a license",
+"{0} \u1ee9ng d\u1ee5ng c\u1ea7n b\u1ea3n quy\u1ec1n",
+"Tip: double-click a row or press Space to tick it. Ctrl+F jumps to search.",
+"M\u1eb9o: nh\u1ea5p \u0111\u00fap v\u00e0o m\u1ed9t d\u00f2ng ho\u1eb7c nh\u1ea5n ph\u00edm c\u00e1ch \u0111\u1ec3 ch\u1ecdn. Ctrl+F \u0111\u1ec3 t\u00ecm ki\u1ebfm.",
+"These apps need a license (paid or trial software):\\n\\n{0}\\n\\nMake sure this PC is covered before you {1}. Continue?",
+"C\u00e1c \u1ee9ng d\u1ee5ng n\u00e0y c\u1ea7n b\u1ea3n quy\u1ec1n (tr\u1ea3 ph\u00ed ho\u1eb7c d\u00f9ng th\u1eed):\\n\\n{0}\\n\\nH\u00e3y ch\u1eafc ch\u1eafn m\u00e1y n\u00e0y c\u00f3 b\u1ea3n quy\u1ec1n tr\u01b0\u1edbc khi {1}. Ti\u1ebfp t\u1ee5c?",
+"License Check",
+"Ki\u1ec3m tra b\u1ea3n quy\u1ec1n",
+"Installing...",
+"\u0110ang c\u00e0i...",
+"Ready ({0})",
+"S\u1eb5n s\u00e0ng ({0})",
+"Ready",
+"S\u1eb5n s\u00e0ng",
+"Not installed",
+"Ch\u01b0a c\u00e0i",
+"Another package manager is being installed. Please wait until that window closes.",
+"\u0110ang c\u00e0i m\u1ed9t tr\u00ecnh qu\u1ea3n l\u00fd g\u00f3i kh\u00e1c. H\u00e3y \u0111\u1ee3i c\u1eeda s\u1ed5 \u0111\u00f3 \u0111\u00f3ng l\u1ea1i.",
+"Setup In Progress",
+"\u0110ang c\u00e0i \u0111\u1eb7t",
+"Install winget (App Installer) for {0}?\\n\\nA PowerShell window downloads it from Microsoft and installs it.",
+"C\u00e0i winget (App Installer) cho {0}?\\n\\nM\u1ed9t c\u1eeda s\u1ed5 PowerShell s\u1ebd t\u1ea3i t\u1eeb Microsoft v\u00e0 c\u00e0i \u0111\u1eb7t.",
+"Install Chocolatey on this PC?\\n\\nA new administrator PowerShell window runs Chocolatey's official installer from community.chocolatey.org. Windows asks for admin rights first.",
+"C\u00e0i Chocolatey tr\u00ean m\u00e1y n\u00e0y?\\n\\nM\u1ed9t c\u1eeda s\u1ed5 PowerShell m\u1edbi v\u1edbi quy\u1ec1n qu\u1ea3n tr\u1ecb s\u1ebd ch\u1ea1y b\u1ed9 c\u00e0i ch\u00ednh th\u1ee9c c\u1ee7a Chocolatey t\u1eeb community.chocolatey.org. Windows s\u1ebd xin quy\u1ec1n qu\u1ea3n tr\u1ecb tr\u01b0\u1edbc.",
+"Install Scoop for {0}?\\n\\nA PowerShell window runs Scoop's official installer from get.scoop.sh. If this user's PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires.",
+"C\u00e0i Scoop cho {0}?\\n\\nM\u1ed9t c\u1eeda s\u1ed5 PowerShell s\u1ebd ch\u1ea1y b\u1ed9 c\u00e0i ch\u00ednh th\u1ee9c c\u1ee7a Scoop t\u1eeb get.scoop.sh. N\u1ebfu execution policy c\u1ee7a ng\u01b0\u1eddi d\u00f9ng n\u00e0y ch\u1eb7n script, n\u00f3 s\u1ebd \u0111\u01b0\u1ee3c \u0111\u1eb7t th\u00e0nh RemoteSigned ch\u1ec9 cho ng\u01b0\u1eddi d\u00f9ng n\u00e0y, theo y\u00eau c\u1ea7u c\u1ee7a Scoop.",
+"This window runs as administrator, so Scoop is installed with -RunAsAdmin into the profile of the account that approved it. Scoop recommends a normal (not elevated) window instead.",
+"C\u1eeda s\u1ed5 n\u00e0y ch\u1ea1y b\u1eb1ng quy\u1ec1n qu\u1ea3n tr\u1ecb, n\u00ean Scoop \u0111\u01b0\u1ee3c c\u00e0i v\u1edbi -RunAsAdmin v\u00e0o h\u1ed3 s\u01a1 c\u1ee7a t\u00e0i kho\u1ea3n \u0111\u00e3 c\u1ea5p quy\u1ec1n. Scoop khuy\u00ean d\u00f9ng c\u1eeda s\u1ed5 th\u01b0\u1eddng (kh\u00f4ng c\u00f3 quy\u1ec1n qu\u1ea3n tr\u1ecb).",
+"Install package manager",
+"C\u00e0i tr\u00ecnh qu\u1ea3n l\u00fd g\u00f3i",
+"Done. This window closes in 5 seconds.",
+"Xong. C\u1eeda s\u1ed5 n\u00e0y s\u1ebd \u0111\u00f3ng sau 5 gi\u00e2y.",
+"Setup did not finish. Press Enter to close this window",
+"Ch\u01b0a c\u00e0i xong. Nh\u1ea5n Enter \u0111\u1ec3 \u0111\u00f3ng c\u1eeda s\u1ed5 n\u00e0y",
+"The setup window did not start:\\n{0}",
+"C\u1eeda s\u1ed5 c\u00e0i \u0111\u1eb7t kh\u00f4ng m\u1edf \u0111\u01b0\u1ee3c:\\n{0}",
+"Setup Not Started",
+"Ch\u01b0a b\u1eaft \u0111\u1ea7u c\u00e0i \u0111\u1eb7t",
+"Checking...",
+"\u0110ang ki\u1ec3m tra...",
+"Refresh status",
+"L\u00e0m m\u1edbi tr\u1ea1ng th\u00e1i",
+"Still checking which apps are installed. Please try the preset again when the check finishes.",
+"V\u1eabn \u0111ang ki\u1ec3m tra nh\u1eefng \u1ee9ng d\u1ee5ng \u0111\u00e3 c\u00e0i. H\u00e3y th\u1eed l\u1ea1i b\u1ed9 ch\u1ecdn s\u1eb5n khi ki\u1ec3m tra xong.",
+"Check In Progress",
+"\u0110ang ki\u1ec3m tra",
+"All {0} application(s) in the '{1}' preset are already installed on this PC.",
+"C\u1ea3 {0} \u1ee9ng d\u1ee5ng trong b\u1ed9 '{1}' \u0111\u1ec1u \u0111\u00e3 \u0111\u01b0\u1ee3c c\u00e0i tr\u00ean m\u00e1y n\u00e0y.",
+"Preset Already Installed",
+"B\u1ed9 n\u00e0y \u0111\u00e3 \u0111\u01b0\u1ee3c c\u00e0i",
+"Tick the {0} app(s) in this preset (replaces your current ticks)",
+"Ch\u1ecdn {0} \u1ee9ng d\u1ee5ng trong b\u1ed9 n\u00e0y (thay cho c\u00e1c l\u1ef1a ch\u1ecdn hi\u1ec7n t\u1ea1i)",
+"Select UniGetUI JSON Export File",
+"Ch\u1ecdn file JSON xu\u1ea5t t\u1eeb UniGetUI",
+"UniGetUI lists (*.json;*.ubundle)|*.json;*.ubundle|All Files (*.*)|*.*",
+"Danh s\u00e1ch UniGetUI (*.json;*.ubundle)|*.json;*.ubundle|M\u1ecdi file (*.*)|*.*",
+"The selected JSON file does not contain a valid 'packages' array.",
+"File JSON \u0111\u00e3 ch\u1ecdn kh\u00f4ng c\u00f3 m\u1ea3ng 'packages' h\u1ee3p l\u1ec7.",
+"<missing Id>",
+"<thi\u1ebfu Id>",
+"{0} (manager '{1}' is not supported)",
+"{0} (kh\u00f4ng h\u1ed7 tr\u1ee3 tr\u00ecnh qu\u1ea3n l\u00fd '{1}')",
+"No package in the file can be used ({0} skipped).",
+"Kh\u00f4ng g\u00f3i n\u00e0o trong file d\u00f9ng \u0111\u01b0\u1ee3c (\u0111\u00e3 b\u1ecf qua {0}).",
+"Found {0} usable package(s) in the file ({1} skipped).\\n\\n- Yes: REPLACE the current list and tick the imported apps.\\n- No: ADD new packages to the current list and tick them.\\n- Cancel: do nothing.",
+"T\u00ecm th\u1ea5y {0} g\u00f3i d\u00f9ng \u0111\u01b0\u1ee3c trong file (\u0111\u00e3 b\u1ecf qua {1}).\\n\\n- Yes (C\u00f3): THAY danh s\u00e1ch hi\u1ec7n t\u1ea1i v\u00e0 ch\u1ecdn c\u00e1c \u1ee9ng d\u1ee5ng v\u1eeba nh\u1eadp.\\n- No (Kh\u00f4ng): TH\u00caM g\u00f3i m\u1edbi v\u00e0o danh s\u00e1ch hi\u1ec7n t\u1ea1i v\u00e0 ch\u1ecdn ch\u00fang.\\n- Cancel (H\u1ee7y): kh\u00f4ng l\u00e0m g\u00ec.",
+"Import Mode",
+"C\u00e1ch nh\u1eadp",
+"{0} package(s) were skipped (Id missing, characters that are not allowed, or a package manager this tool does not use):\\n\\n{1}",
+"\u0110\u00e3 b\u1ecf qua {0} g\u00f3i (thi\u1ebfu Id, c\u00f3 k\u00fd t\u1ef1 kh\u00f4ng \u0111\u01b0\u1ee3c ph\u00e9p, ho\u1eb7c tr\u00ecnh qu\u1ea3n l\u00fd g\u00f3i m\u00e0 c\u00f4ng c\u1ee5 n\u00e0y kh\u00f4ng d\u00f9ng):\\n\\n{1}",
+"Some Packages Skipped",
+"M\u1ed9t s\u1ed1 g\u00f3i b\u1ecb b\u1ecf qua",
+"Failed to import the file:\\n{0}",
+"Kh\u00f4ng nh\u1eadp \u0111\u01b0\u1ee3c file:\\n{0}",
+"Import Error",
+"L\u1ed7i khi nh\u1eadp",
+"Export Ticked Applications ({0} apps)",
+"Xu\u1ea5t c\u00e1c \u1ee9ng d\u1ee5ng \u0111\u00e3 ch\u1ecdn ({0} \u1ee9ng d\u1ee5ng)",
+"UniGetUI Export JSON (*.json)|*.json|Standalone Install Script (*.ps1)|*.ps1",
+"JSON c\u1ee7a UniGetUI (*.json)|*.json|Script c\u00e0i \u0111\u1eb7t \u0111\u1ed9c l\u1eadp (*.ps1)|*.ps1",
+"export them",
+"xu\u1ea5t danh s\u00e1ch",
+"Exported {0} application(s) to:\\n{1}",
+"\u0110\u00e3 xu\u1ea5t {0} \u1ee9ng d\u1ee5ng ra:\\n{1}",
+"Export Complete",
+"\u0110\u00e3 xu\u1ea5t xong",
+"Export failed:\\n{0}",
+"Kh\u00f4ng xu\u1ea5t \u0111\u01b0\u1ee3c:\\n{0}",
+"Export Error",
+"L\u1ed7i khi xu\u1ea5t",
+"as administrator",
+"b\u1eb1ng quy\u1ec1n qu\u1ea3n tr\u1ecb",
+"as {0}",
+"v\u1edbi t\u00e0i kho\u1ea3n {0}",
+"Install {0} app(s) in a new PowerShell window, {1}?",
+"C\u00e0i {0} \u1ee9ng d\u1ee5ng trong m\u1ed9t c\u1eeda s\u1ed5 PowerShell m\u1edbi, {1}?",
+"- {0} app(s) use Chocolatey. They install together in one administrator window",
+"- {0} \u1ee9ng d\u1ee5ng d\u00f9ng Chocolatey. Ch\u00fang \u0111\u01b0\u1ee3c c\u00e0i c\u00f9ng nhau trong m\u1ed9t c\u1eeda s\u1ed5 qu\u1ea3n tr\u1ecb",
+", after Chocolatey itself is installed",
+", sau khi c\u00e0i ch\u00ednh Chocolatey",
+"the administrator account",
+"t\u00e0i kho\u1ea3n qu\u1ea3n tr\u1ecb",
+"- {0} app(s) use Scoop and install for {1}",
+"- {0} \u1ee9ng d\u1ee5ng d\u00f9ng Scoop v\u00e0 \u0111\u01b0\u1ee3c c\u00e0i cho {1}",
+", after Scoop itself is installed",
+", sau khi c\u00e0i ch\u00ednh Scoop",
+"Confirm Installation",
+"X\u00e1c nh\u1eadn c\u00e0i",
+"install them",
+"c\u00e0i",
+"The install window did not start:\\n{0}",
+"C\u1eeda s\u1ed5 c\u00e0i kh\u00f4ng m\u1edf \u0111\u01b0\u1ee3c:\\n{0}",
+"Install Not Started",
+"Ch\u01b0a b\u1eaft \u0111\u1ea7u c\u00e0i",
+"The settings could not be saved:\\n{0}",
+"Kh\u00f4ng l\u01b0u \u0111\u01b0\u1ee3c c\u00e0i \u0111\u1eb7t:\\n{0}",
+"Settings",
+"C\u00e0i \u0111\u1eb7t",
+"{0} {1} free of {2}",
+"{0} tr\u1ed1ng {1} tr\u00ean {2}",
+"Stop",
+"D\u1eebng",
+"Scan again",
+"Qu\u00e9t l\u1ea1i",
+"Scan this PC",
+"Qu\u00e9t m\u00e1y n\u00e0y",
+"Clean",
+"D\u1ecdn",
+"Clean {0}",
+"D\u1ecdn {0}",
+"Clean {0} item(s)",
+"D\u1ecdn {0} m\u1ee5c",
+"All",
+"T\u1ea5t c\u1ea3",
+"Found {0} in {1} item(s)  |  {2} ticked",
+"T\u00ecm th\u1ea5y {0} trong {1} m\u1ee5c  |  \u0111\u00e3 ch\u1ecdn {2}",
+"|  {0} with a size known only afterwards",
+"|  {0} m\u1ee5c ch\u1ec9 bi\u1ebft dung l\u01b0\u1ee3ng sau khi d\u1ecdn",
+"Caches are deleted for good, project folders go to the Recycle Bin. Change this in Settings.",
+"Cache b\u1ecb x\u00f3a h\u1eb3n, th\u01b0 m\u1ee5c d\u1ef1 \u00e1n v\u00e0o Th\u00f9ng r\u00e1c. \u0110\u1ed5i trong m\u1ee5c C\u00e0i \u0111\u1eb7t.",
+"Folders go to the Recycle Bin, which has to be emptied to free the space. Change this in Settings.",
+"Th\u01b0 m\u1ee5c v\u00e0o Th\u00f9ng r\u00e1c; ph\u1ea3i d\u1ecdn Th\u00f9ng r\u00e1c th\u00ec m\u1edbi gi\u1ea3i ph\u00f3ng dung l\u01b0\u1ee3ng. \u0110\u1ed5i trong m\u1ee5c C\u00e0i \u0111\u1eb7t.",
+"Everything is deleted for good. Change this in Settings.",
+"M\u1ecdi th\u1ee9 b\u1ecb x\u00f3a h\u1eb3n. \u0110\u1ed5i trong m\u1ee5c C\u00e0i \u0111\u1eb7t.",
+"Scanning...",
+"\u0110ang qu\u00e9t...",
+"This can take a few minutes when there are many projects. Nothing is changed.",
+"C\u00f3 th\u1ec3 m\u1ea5t v\u00e0i ph\u00fat n\u1ebfu c\u00f3 nhi\u1ec1u d\u1ef1 \u00e1n. Kh\u00f4ng c\u00f3 g\u00ec b\u1ecb thay \u0111\u1ed5i.",
+"Scanning: {0}",
+"\u0110ang qu\u00e9t: {0}",
+"The scan did not finish",
+"Ch\u01b0a qu\u00e9t xong",
+"Not scanned yet",
+"Ch\u01b0a qu\u00e9t",
+"Scan stopped",
+"\u0110\u00e3 d\u1eebng qu\u00e9t",
+"Nothing worth cleaning",
+"Kh\u00f4ng c\u00f3 g\u00ec \u0111\u00e1ng d\u1ecdn",
+"Scan again to see what can be cleaned.",
+"Qu\u00e9t l\u1ea1i \u0111\u1ec3 xem c\u00f3 th\u1ec3 d\u1ecdn nh\u1eefng g\u00ec.",
+"No cache or build folder of 1 MB or more was found. Are your project folders listed in Settings?",
+"Kh\u00f4ng t\u00ecm th\u1ea5y cache hay th\u01b0 m\u1ee5c build n\u00e0o t\u1eeb 1 MB tr\u1edf l\u00ean. C\u00e1c th\u01b0 m\u1ee5c d\u1ef1 \u00e1n c\u1ee7a b\u1ea1n \u0111\u00e3 c\u00f3 trong m\u1ee5c C\u00e0i \u0111\u1eb7t ch\u01b0a?",
+"(+{0} more, point here)",
+"(+{0} ghi ch\u00fa n\u1eefa, tr\u1ecf chu\u1ed9t v\u00e0o \u0111\u00e2y)",
+"Docker Desktop is running, so the virtual disks are in use.\\n\\nClean the Docker items first, then quit Docker Desktop, scan again and compact the disks.",
+"Docker Desktop \u0111ang ch\u1ea1y n\u00ean c\u00e1c \u0111\u0129a \u1ea3o \u0111ang \u0111\u01b0\u1ee3c d\u00f9ng.\\n\\nH\u00e3y d\u1ecdn c\u00e1c m\u1ee5c Docker tr\u01b0\u1edbc, r\u1ed3i tho\u00e1t Docker Desktop, qu\u00e9t l\u1ea1i v\u00e0 thu nh\u1ecf \u0111\u0129a.",
+"Quit Docker Desktop First",
+"H\u00e3y tho\u00e1t Docker Desktop tr\u01b0\u1edbc",
+"Clean {0} item(s)?",
+"D\u1ecdn {0} m\u1ee5c?",
+"- and {0} more",
+"- v\u00e0 {0} m\u1ee5c n\u1eefa",
+"Caches are deleted for good. Project folders go to the Recycle Bin.",
+"Cache b\u1ecb x\u00f3a h\u1eb3n. Th\u01b0 m\u1ee5c d\u1ef1 \u00e1n v\u00e0o Th\u00f9ng r\u00e1c.",
+"Folders go to the Recycle Bin. Docker and pnpm items are deleted for good.",
+"Th\u01b0 m\u1ee5c v\u00e0o Th\u00f9ng r\u00e1c. C\u00e1c m\u1ee5c Docker v\u00e0 pnpm b\u1ecb x\u00f3a h\u1eb3n.",
+"Everything is deleted for good and cannot be restored.",
+"M\u1ecdi th\u1ee9 b\u1ecb x\u00f3a h\u1eb3n v\u00e0 kh\u00f4ng th\u1ec3 kh\u00f4i ph\u1ee5c.",
+"Marked \"Check first\", because it may hold something that exists only here:",
+"\u0110\u01b0\u1ee3c \u0111\u00e1nh d\u1ea5u \"Ki\u1ec3m tra tr\u01b0\u1edbc\" v\u00ec c\u00f3 th\u1ec3 ch\u1ee9a th\u1ee9 ch\u1ec9 c\u00f3 \u1edf \u0111\u00e2y:",
+"Compacting a virtual disk stops WSL and everything that runs in it. Save your work there first. Windows asks for admin rights.",
+"Thu nh\u1ecf \u0111\u0129a \u1ea3o s\u1ebd d\u1eebng WSL v\u00e0 m\u1ecdi th\u1ee9 ch\u1ea1y trong \u0111\u00f3. H\u00e3y l\u01b0u c\u00f4ng vi\u1ec7c trong \u0111\u00f3 tr\u01b0\u1edbc. Windows s\u1ebd xin quy\u1ec1n qu\u1ea3n tr\u1ecb.",
+"Close your editors and running projects first. Folders in use are skipped.",
+"H\u00e3y \u0111\u00f3ng tr\u00ecnh so\u1ea1n th\u1ea3o v\u00e0 c\u00e1c d\u1ef1 \u00e1n \u0111ang ch\u1ea1y tr\u01b0\u1edbc. Th\u01b0 m\u1ee5c \u0111ang \u0111\u01b0\u1ee3c d\u00f9ng s\u1ebd b\u1ecb b\u1ecf qua.",
+"Confirm Cleanup",
+"X\u00e1c nh\u1eadn d\u1ecdn",
+"Cleaning...",
+"\u0110ang d\u1ecdn...",
+"Stop finishes the current folder first.",
+"N\u00fat D\u1eebng s\u1ebd l\u00e0m xong th\u01b0 m\u1ee5c hi\u1ec7n t\u1ea1i tr\u01b0\u1edbc.",
+"Cleaning: {0}",
+"\u0110ang d\u1ecdn: {0}",
+"The cleanup stopped:\\n{0}",
+"Qu\u00e1 tr\u00ecnh d\u1ecdn \u0111\u00e3 d\u1eebng:\\n{0}",
+"Cleanup",
+"D\u1ecdn d\u1eb9p",
+"Cleaned {0} item(s), {1}.",
+"\u0110\u00e3 d\u1ecdn {0} m\u1ee5c, {1}.",
+"Stopped. {0}",
+"\u0110\u00e3 d\u1eebng. {0}",
+"Empty the Recycle Bin to free the space of folders that were moved there.",
+"D\u1ecdn Th\u00f9ng r\u00e1c \u0111\u1ec3 gi\u1ea3i ph\u00f3ng dung l\u01b0\u1ee3ng c\u1ee7a c\u00e1c th\u01b0 m\u1ee5c v\u1eeba chuy\u1ec3n v\u00e0o \u0111\u00f3.",
+"{0}\\n\\nNot everything could be cleaned:",
+"{0}\\n\\nC\u00f3 m\u1ee5c kh\u00f4ng d\u1ecdn \u0111\u01b0\u1ee3c:",
+"Cleanup Finished",
+"\u0110\u00e3 d\u1ecdn xong",
+"Stopping...",
+"\u0110ang d\u1eebng...",
+"Cleaning is still running. Stop it and close Winsoft?",
+"V\u1eabn \u0111ang d\u1ecdn. D\u1eebng l\u1ea1i v\u00e0 \u0111\u00f3ng Winsoft?",
+"Still Cleaning",
+"V\u1eabn \u0111ang d\u1ecdn",
+"Nothing was changed: {0}",
+"Kh\u00f4ng c\u00f3 g\u00ec b\u1ecb thay \u0111\u1ed5i: {0}",
+"Working in the administrator window...",
+"\u0110ang l\u00e0m vi\u1ec7c trong c\u1eeda s\u1ed5 qu\u1ea3n tr\u1ecb...",
+"The administrator window closed before it finished. Check the newest backup in the list.",
+"C\u1eeda s\u1ed5 qu\u1ea3n tr\u1ecb \u0111\u00e3 \u0111\u00f3ng tr\u01b0\u1edbc khi xong. H\u00e3y ki\u1ec3m tra b\u1ea3n sao l\u01b0u m\u1edbi nh\u1ea5t trong danh s\u00e1ch.",
+"Restore this backup?\\n\\n{0}\\n\\nThe current policy is backed up first, so you can go back.",
+"Kh\u00f4i ph\u1ee5c b\u1ea3n sao l\u01b0u n\u00e0y?\\n\\n{0}\\n\\nCh\u00ednh s\u00e1ch hi\u1ec7n t\u1ea1i \u0111\u01b0\u1ee3c sao l\u01b0u tr\u01b0\u1edbc, n\u00ean b\u1ea1n c\u00f3 th\u1ec3 quay l\u1ea1i.",
+"Administrative Templates settings that are not in the backup are removed.",
+"C\u00e1c thi\u1ebft l\u1eadp Administrative Templates kh\u00f4ng c\u00f3 trong b\u1ea3n sao l\u01b0u s\u1ebd b\u1ecb g\u1ee1.",
+"Policies added after the backup stay.",
+"C\u00e1c ch\u00ednh s\u00e1ch th\u00eam sau b\u1ea3n sao l\u01b0u \u0111\u01b0\u1ee3c gi\u1eef nguy\u00ean.",
+"This backup was made on another computer ({0}). Its security options, such as who may sign in, will apply here.",
+"B\u1ea3n sao l\u01b0u n\u00e0y \u0111\u01b0\u1ee3c t\u1ea1o tr\u00ean m\u00e1y kh\u00e1c ({0}). C\u00e1c t\u00f9y ch\u1ecdn b\u1ea3o m\u1eadt c\u1ee7a n\u00f3, v\u00ed d\u1ee5 ai \u0111\u01b0\u1ee3c \u0111\u0103ng nh\u1eadp, s\u1ebd \u00e1p d\u1ee5ng cho m\u00e1y n\u00e0y.",
+"Some settings need a sign-out or restart. On a work PC, company policy still wins over local policy.",
+"M\u1ed9t s\u1ed1 thi\u1ebft l\u1eadp c\u1ea7n \u0111\u0103ng xu\u1ea5t ho\u1eb7c kh\u1edfi \u0111\u1ed9ng l\u1ea1i. Tr\u00ean m\u00e1y c\u00f4ng ty, ch\u00ednh s\u00e1ch c\u1ee7a c\u00f4ng ty v\u1eabn \u0111\u01b0\u1ee3c \u01b0u ti\u00ean h\u01a1n ch\u00ednh s\u00e1ch tr\u00ean m\u00e1y.",
+"Restore Group Policy",
+"Kh\u00f4i ph\u1ee5c Group Policy",
+"The folder is created with the first backup.",
+"Th\u01b0 m\u1ee5c s\u1ebd \u0111\u01b0\u1ee3c t\u1ea1o \u1edf l\u1ea7n sao l\u01b0u \u0111\u1ea7u ti\u00ean.",
+"Choose LGPO.exe",
+"Ch\u1ecdn LGPO.exe",
+"LGPO.exe|LGPO.exe|Programs (*.exe)|*.exe",
+"LGPO.exe|LGPO.exe|Ch\u01b0\u01a1ng tr\u00ecnh (*.exe)|*.exe",
+"This file has no valid Microsoft signature, so Winsoft will not run it as administrator.",
+"File n\u00e0y kh\u00f4ng c\u00f3 ch\u1eef k\u00fd h\u1ee3p l\u1ec7 c\u1ee7a Microsoft, n\u00ean Winsoft s\u1ebd kh\u00f4ng ch\u1ea1y n\u00f3 b\u1eb1ng quy\u1ec1n qu\u1ea3n tr\u1ecb.",
+"Install LGPO",
+"C\u00e0i LGPO",
+"LGPO.exe is ready, installed with winget.",
+"LGPO.exe \u0111\u00e3 s\u1eb5n s\u00e0ng, \u0111\u01b0\u1ee3c c\u00e0i b\u1eb1ng winget.",
+"LGPO.exe is ready, downloaded from Microsoft.",
+"LGPO.exe \u0111\u00e3 s\u1eb5n s\u00e0ng, \u0111\u01b0\u1ee3c t\u1ea3i t\u1eeb Microsoft.",
+"LGPO could not be installed:\\n{0}\\n\\nOpen Microsoft's download page? Tick LGPO.zip there, unpack it, then use \"I have it...\".",
+"Kh\u00f4ng c\u00e0i \u0111\u01b0\u1ee3c LGPO:\\n{0}\\n\\nM\u1edf trang t\u1ea3i c\u1ee7a Microsoft? Ch\u1ecdn LGPO.zip \u1edf \u0111\u00f3, gi\u1ea3i n\u00e9n, r\u1ed3i b\u1ea5m \"T\u00f4i c\u00f3 r\u1ed3i...\".",
+"{0} days",
+"{0} ng\u00e0y",
+"Choose a folder that holds your projects",
+"Ch\u1ecdn th\u01b0 m\u1ee5c ch\u1ee9a c\u00e1c d\u1ef1 \u00e1n c\u1ee7a b\u1ea1n",
+"Choose where Group Policy backups are kept",
+"Ch\u1ecdn n\u01a1i l\u01b0u c\u00e1c b\u1ea3n sao l\u01b0u Group Policy",
+"Same as Windows",
+"Theo Windows",
+"Something is still running. Change the language when it is finished.",
+"V\u1eabn c\u00f2n vi\u1ec7c \u0111ang ch\u1ea1y. H\u00e3y \u0111\u1ed5i ng\u00f4n ng\u1eef khi vi\u1ec7c \u0111\u00f3 xong.",
+"Language",
+"Ng\u00f4n ng\u1eef",
+"(needs admin rights)",
+"(c\u1ea7n quy\u1ec1n qu\u1ea3n tr\u1ecb)",
+"Apply {0} change(s)",
+"\u00c1p d\u1ee5ng {0} thay \u0111\u1ed5i",
+"Apply",
+"\u00c1p d\u1ee5ng",
+"Not everything could be changed.",
+"C\u00f3 thay \u0111\u1ed5i kh\u00f4ng th\u1ef1c hi\u1ec7n \u0111\u01b0\u1ee3c.",
+"Not everything could be changed:",
+"C\u00f3 thay \u0111\u1ed5i kh\u00f4ng th\u1ef1c hi\u1ec7n \u0111\u01b0\u1ee3c:",
+"Utilities",
+"Ti\u1ec7n \u00edch",
+"Restart Explorer to see the changes.",
+"Kh\u1edfi \u0111\u1ed9ng l\u1ea1i Explorer \u0111\u1ec3 th\u1ea5y c\u00e1c thay \u0111\u1ed5i.",
+"Run .ps1 files with a double-click?\\n\\nWindows opens scripts in an editor on purpose. After this change, one double-click runs a script with your rights. Unsigned scripts from the internet stay blocked.",
+"Nh\u1ea5p \u0111\u00fap \u0111\u1ec3 ch\u1ea1y file .ps1?\\n\\nWindows c\u1ed1 \u00fd m\u1edf script b\u1eb1ng tr\u00ecnh so\u1ea1n th\u1ea3o. Sau thay \u0111\u1ed5i n\u00e0y, ch\u1ec9 m\u1ed9t l\u1ea7n nh\u1ea5p \u0111\u00fap l\u00e0 script ch\u1ea1y v\u1edbi quy\u1ec1n c\u1ee7a b\u1ea1n. Script kh\u00f4ng c\u00f3 ch\u1eef k\u00fd t\u1ea3i t\u1eeb internet v\u1eabn b\u1ecb ch\u1eb7n.",
+"Run Scripts with a Double-Click",
+"Ch\u1ea1y script b\u1eb1ng nh\u1ea5p \u0111\u00fap",
+"Changes that need admin rights: {0}",
+"C\u00e1c thay \u0111\u1ed5i c\u1ea7n quy\u1ec1n qu\u1ea3n tr\u1ecb: {0}",
+"Applying the changes that need admin rights...",
+"\u0110ang \u00e1p d\u1ee5ng c\u00e1c thay \u0111\u1ed5i c\u1ea7n quy\u1ec1n qu\u1ea3n tr\u1ecb...",
+"Changes that need admin rights: the admin step did not finish",
+"C\u00e1c thay \u0111\u1ed5i c\u1ea7n quy\u1ec1n qu\u1ea3n tr\u1ecb: b\u01b0\u1edbc qu\u1ea3n tr\u1ecb ch\u01b0a ho\u00e0n t\u1ea5t",
+"Restart Explorer now?\\n\\nOpen folder windows close, and the taskbar disappears for a moment. Wait until file copies are finished.",
+"Kh\u1edfi \u0111\u1ed9ng l\u1ea1i Explorer b\u00e2y gi\u1edd?\\n\\nC\u00e1c c\u1eeda s\u1ed5 th\u01b0 m\u1ee5c \u0111ang m\u1edf s\u1ebd \u0111\u00f3ng v\u00e0 thanh t\u00e1c v\u1ee5 bi\u1ebfn m\u1ea5t trong gi\u00e2y l\u00e1t. H\u00e3y \u0111\u1ee3i ch\u00e9p file xong.",
+"Restart Explorer",
+"Kh\u1edfi \u0111\u1ed9ng l\u1ea1i Explorer",
+"Explorer was restarted.",
+"\u0110\u00e3 kh\u1edfi \u0111\u1ed9ng l\u1ea1i Explorer.",
+"Explorer did not come back. Press Ctrl+Shift+Esc, then Run new task, and type explorer.",
+"Explorer kh\u00f4ng t\u1ef1 m\u1edf l\u1ea1i. Nh\u1ea5n Ctrl+Shift+Esc, ch\u1ecdn Run new task r\u1ed3i g\u00f5 explorer.",
+"Reading the specs of this PC...",
+"\u0110ang \u0111\u1ecdc c\u1ea5u h\u00ecnh c\u1ee7a m\u00e1y n\u00e0y...",
+"The specs could not be read: {0}",
+"Kh\u00f4ng \u0111\u1ecdc \u0111\u01b0\u1ee3c c\u1ea5u h\u00ecnh: {0}",
+"Read at {0}. Nothing is sent anywhere.",
+"\u0110\u1ecdc l\u00fac {0}. Kh\u00f4ng c\u00f3 g\u00ec \u0111\u01b0\u1ee3c g\u1eedi \u0111i \u0111\u00e2u.",
+"The clipboard is in use by another program. Try again.",
+"Clipboard \u0111ang \u0111\u01b0\u1ee3c ch\u01b0\u01a1ng tr\u00ecnh kh\u00e1c d\u00f9ng. H\u00e3y th\u1eed l\u1ea1i.",
+"Copied, with serial number and network addresses.",
+"\u0110\u00e3 ch\u00e9p, k\u00e8m s\u1ed1 s\u00ea-ri v\u00e0 \u0111\u1ecba ch\u1ec9 m\u1ea1ng.",
+"Copied, without serial number and network addresses.",
+"\u0110\u00e3 ch\u00e9p, kh\u00f4ng k\u00e8m s\u1ed1 s\u00ea-ri v\u00e0 \u0111\u1ecba ch\u1ec9 m\u1ea1ng.",
+"Installed ({0})",
+"\u0110\u00e3 c\u00e0i ({0})",
+"Installed (version not read yet)",
+"\u0110\u00e3 c\u00e0i (ch\u01b0a \u0111\u1ecdc phi\u00ean b\u1ea3n)",
+"Installed (v{0}, {1} packages)",
+"\u0110\u00e3 c\u00e0i (v{0}, {1} g\u00f3i)",
+"Installed (v{0}, {1} apps)",
+"\u0110\u00e3 c\u00e0i (v{0}, {1} \u1ee9ng d\u1ee5ng)",
+"Author",
+"T\u00e1c gi\u1ea3",
+"License",
+"Gi\u1ea5y ph\u00e9p",
+"Runs on",
+"Ch\u1ea1y tr\u00ean",
+"PowerShell {0}, as {1}",
+"PowerShell {0}, v\u1edbi quy\u1ec1n {1}",
+"administrator",
+"qu\u1ea3n tr\u1ecb",
+"standard user",
+"ng\u01b0\u1eddi d\u00f9ng th\u01b0\u1eddng",
+"App list",
+"Danh s\u00e1ch \u1ee9ng d\u1ee5ng",
+"{0} apps in {1} groups, {2} installed on this PC\\nFrom: {3}",
+"{0} \u1ee9ng d\u1ee5ng trong {1} nh\u00f3m, {2} \u0111\u00e3 c\u00e0i tr\u00ean m\u00e1y n\u00e0y\\nNgu\u1ed3n: {3}",
+"Settings file",
+"File c\u00e0i \u0111\u1eb7t",
+"{0}\\nNot created yet: all settings are at their defaults",
+"{0}\\nCh\u01b0a \u0111\u01b0\u1ee3c t\u1ea1o: m\u1ecdi c\u00e0i \u0111\u1eb7t \u0111ang \u1edf m\u1eb7c \u0111\u1ecbnh",
+"catalog.json has {0} problem(s). The app still works; bad entries were skipped.\\n\\n{1}",
+"catalog.json c\u00f3 {0} v\u1ea5n \u0111\u1ec1. \u1ee8ng d\u1ee5ng v\u1eabn ch\u1ea1y; c\u00e1c m\u1ee5c l\u1ed7i \u0111\u00e3 b\u1ecb b\u1ecf qua.\\n\\n{1}",
+"Catalog Warnings",
+"C\u1ea3nh b\u00e1o danh m\u1ee5c",
+"Install apps",
+"C\u00e0i \u1ee9ng d\u1ee5ng",
+"Free up space",
+"Gi\u1ea3i ph\u00f3ng dung l\u01b0\u1ee3ng",
+"This PC",
+"M\u00e1y n\u00e0y",
+"About",
+"Gi\u1edbi thi\u1ec7u",
+"Package managers",
+"Tr\u00ecnh qu\u1ea3n l\u00fd g\u00f3i",
+"Chocolatey and Scoop are only needed for apps from those sources. Installing an app also sets them up when needed.",
+"Chocolatey v\u00e0 Scoop ch\u1ec9 c\u1ea7n cho \u1ee9ng d\u1ee5ng l\u1ea5y t\u1eeb c\u00e1c ngu\u1ed3n \u0111\u00f3. Khi c\u00e0i m\u1ed9t \u1ee9ng d\u1ee5ng, ch\u00fang c\u0169ng \u0111\u01b0\u1ee3c c\u00e0i n\u1ebfu c\u1ea7n.",
+"Install",
+"C\u00e0i",
+"Install winget (App Installer) for this user",
+"C\u00e0i winget (App Installer) cho ng\u01b0\u1eddi d\u00f9ng n\u00e0y",
+"Install Chocolatey with its official installer (needs an admin prompt)",
+"C\u00e0i Chocolatey b\u1eb1ng b\u1ed9 c\u00e0i ch\u00ednh th\u1ee9c (c\u1ea7n quy\u1ec1n qu\u1ea3n tr\u1ecb)",
+"Install Scoop for the current user with its official installer",
+"C\u00e0i Scoop cho ng\u01b0\u1eddi d\u00f9ng hi\u1ec7n t\u1ea1i b\u1eb1ng b\u1ed9 c\u00e0i ch\u00ednh th\u1ee9c",
+"Tick the apps you want, then press Install. The Status column shows what is already on this PC.",
+"Ch\u1ecdn c\u00e1c \u1ee9ng d\u1ee5ng b\u1ea1n mu\u1ed1n r\u1ed3i b\u1ea5m C\u00e0i. C\u1ed9t Tr\u1ea1ng th\u00e1i cho bi\u1ebft m\u00e1y n\u00e0y \u0111\u00e3 c\u00f3 g\u00ec.",
+"Check again which apps are installed",
+"Ki\u1ec3m tra l\u1ea1i nh\u1eefng \u1ee9ng d\u1ee5ng \u0111\u00e3 c\u00e0i",
+"Import list...",
+"Nh\u1eadp danh s\u00e1ch...",
+"Load a UniGetUI export (.json) and tick its apps",
+"M\u1edf file xu\u1ea5t t\u1eeb UniGetUI (.json) v\u00e0 ch\u1ecdn c\u00e1c \u1ee9ng d\u1ee5ng trong \u0111\u00f3",
+"Search by name, package ID, group or tag (Ctrl+F). Esc clears.",
+"T\u00ecm theo t\u00ean, ID g\u00f3i, nh\u00f3m ho\u1eb7c th\u1ebb (Ctrl+F). Esc \u0111\u1ec3 x\u00f3a.",
+"Search apps by name, ID, group or tag   (Ctrl+F)",
+"T\u00ecm \u1ee9ng d\u1ee5ng theo t\u00ean, ID, nh\u00f3m ho\u1eb7c th\u1ebb   (Ctrl+F)",
+"Show one group",
+"Ch\u1ec9 hi\u1ec7n m\u1ed9t nh\u00f3m",
+"Show one tag",
+"Ch\u1ec9 hi\u1ec7n m\u1ed9t th\u1ebb",
+"Show installed or not installed apps",
+"Hi\u1ec7n \u1ee9ng d\u1ee5ng \u0111\u00e3 c\u00e0i ho\u1eb7c ch\u01b0a c\u00e0i",
+"Show apps from one package manager",
+"Hi\u1ec7n \u1ee9ng d\u1ee5ng c\u1ee7a m\u1ed9t tr\u00ecnh qu\u1ea3n l\u00fd g\u00f3i",
+"Ticked only",
+"Ch\u1ec9 m\u1ee5c \u0111\u00e3 ch\u1ecdn",
+"Show only the apps you have ticked",
+"Ch\u1ec9 hi\u1ec7n nh\u1eefng \u1ee9ng d\u1ee5ng b\u1ea1n \u0111\u00e3 ch\u1ecdn",
+"Clear filters",
+"X\u00f3a b\u1ed9 l\u1ecdc",
+"Presets",
+"B\u1ed9 ch\u1ecdn s\u1eb5n",
+"A preset replaces the current ticks with its own list of apps",
+"B\u1ed9 ch\u1ecdn s\u1eb5n thay c\u00e1c l\u1ef1a ch\u1ecdn hi\u1ec7n t\u1ea1i b\u1eb1ng danh s\u00e1ch \u1ee9ng d\u1ee5ng c\u1ee7a n\u00f3",
+"Skip apps already installed",
+"B\u1ecf qua \u1ee9ng d\u1ee5ng \u0111\u00e3 c\u00e0i",
+"Tick or untick every app shown in this group",
+"Ch\u1ecdn ho\u1eb7c b\u1ecf ch\u1ecdn m\u1ecdi \u1ee9ng d\u1ee5ng \u0111ang hi\u1ec7n trong nh\u00f3m n\u00e0y",
+"Show or hide the apps in this group",
+"Hi\u1ec7n ho\u1eb7c \u1ea9n c\u00e1c \u1ee9ng d\u1ee5ng trong nh\u00f3m n\u00e0y",
+"Tick or untick every app in the list below",
+"Ch\u1ecdn ho\u1eb7c b\u1ecf ch\u1ecdn m\u1ecdi \u1ee9ng d\u1ee5ng trong danh s\u00e1ch b\u00ean d\u01b0\u1edbi",
+"App",
+"\u1ee8ng d\u1ee5ng",
+"Expand all",
+"M\u1edf t\u1ea5t c\u1ea3",
+"Open every group",
+"M\u1edf m\u1ecdi nh\u00f3m",
+"Collapse all",
+"Thu g\u1ecdn t\u1ea5t c\u1ea3",
+"Close every group",
+"Thu g\u1ecdn m\u1ecdi nh\u00f3m",
+"Needs a license",
+"C\u1ea7n b\u1ea3n quy\u1ec1n",
+"Paid",
+"Tr\u1ea3 ph\u00ed",
+"Older version, kept for apps that still need it",
+"B\u1ea3n c\u0169, gi\u1eef l\u1ea1i cho \u1ee9ng d\u1ee5ng v\u1eabn c\u1ea7n n\u00f3",
+"Legacy",
+"B\u1ea3n c\u0169",
+"Installed version",
+"B\u1ea3n \u0111\u00e3 c\u00e0i",
+"Tags",
+"Th\u1ebb",
+"Source",
+"Ngu\u1ed3n",
+"No apps match your search and filters.",
+"Kh\u00f4ng c\u00f3 \u1ee9ng d\u1ee5ng n\u00e0o kh\u1edbp v\u1edbi t\u00ecm ki\u1ebfm v\u00e0 b\u1ed9 l\u1ecdc.",
+"Press Clear filters to see every app again.",
+"B\u1ea5m X\u00f3a b\u1ed9 l\u1ecdc \u0111\u1ec3 xem l\u1ea1i m\u1ecdi \u1ee9ng d\u1ee5ng.",
+"Tick all shown",
+"Ch\u1ecdn h\u1ebft \u0111ang hi\u1ec7n",
+"Tick every app in the list as it is filtered now",
+"Ch\u1ecdn m\u1ecdi \u1ee9ng d\u1ee5ng trong danh s\u00e1ch \u0111ang l\u1ecdc",
+"Untick all",
+"B\u1ecf ch\u1ecdn h\u1ebft",
+"Showing 0 apps",
+"Hi\u1ec7n 0 \u1ee9ng d\u1ee5ng",
+"Tip: double-click a row or press Space to tick it.",
+"M\u1eb9o: nh\u1ea5p \u0111\u00fap v\u00e0o m\u1ed9t d\u00f2ng ho\u1eb7c nh\u1ea5n ph\u00edm c\u00e1ch \u0111\u1ec3 ch\u1ecdn.",
+"Run as administrator",
+"Ch\u1ea1y b\u1eb1ng quy\u1ec1n qu\u1ea3n tr\u1ecb",
+"Off (default): installers ask for admin rights only when they need them, and per-user apps install for the signed-in user. On: one admin prompt for the whole batch, but per-user apps (Discord, Spotify, Store apps, Scoop apps...) go to the admin account that approved it.",
+"T\u1eaft (m\u1eb7c \u0111\u1ecbnh): b\u1ed9 c\u00e0i ch\u1ec9 xin quy\u1ec1n qu\u1ea3n tr\u1ecb khi c\u1ea7n, v\u00e0 \u1ee9ng d\u1ee5ng theo ng\u01b0\u1eddi d\u00f9ng \u0111\u01b0\u1ee3c c\u00e0i cho ng\u01b0\u1eddi \u0111ang \u0111\u0103ng nh\u1eadp. B\u1eadt: ch\u1ec9 xin quy\u1ec1n m\u1ed9t l\u1ea7n cho c\u1ea3 lo\u1ea1t, nh\u01b0ng \u1ee9ng d\u1ee5ng theo ng\u01b0\u1eddi d\u00f9ng (Discord, Spotify, \u1ee9ng d\u1ee5ng Store, \u1ee9ng d\u1ee5ng Scoop...) s\u1ebd v\u00e0o t\u00e0i kho\u1ea3n qu\u1ea3n tr\u1ecb \u0111\u00e3 c\u1ea5p quy\u1ec1n.",
+"Export...",
+"Xu\u1ea5t...",
+"Save the ticked apps as a UniGetUI list (.json) or as an install script (.ps1)",
+"L\u01b0u c\u00e1c \u1ee9ng d\u1ee5ng \u0111\u00e3 ch\u1ecdn th\u00e0nh danh s\u00e1ch UniGetUI (.json) ho\u1eb7c script c\u00e0i \u0111\u1eb7t (.ps1)",
+"Install 0 apps",
+"C\u00e0i 0 \u1ee9ng d\u1ee5ng",
+"Package caches",
+"Cache c\u1ee7a g\u00f3i",
+"Projects",
+"D\u1ef1 \u00e1n",
+"Docker and WSL",
+"Docker v\u00e0 WSL",
+"Editors and AI",
+"Tr\u00ecnh so\u1ea1n th\u1ea3o v\u00e0 AI",
+"Item",
+"M\u1ee5c",
+"Size",
+"Dung l\u01b0\u1ee3ng",
+"Last used",
+"D\u00f9ng l\u1ea7n cu\u1ed1i",
+"How it comes back",
+"C\u00e1ch c\u00f3 l\u1ea1i",
+"Find what your dev tools left behind",
+"T\u00ecm nh\u1eefng g\u00ec c\u00f4ng c\u1ee5 dev \u0111\u1ec3 l\u1ea1i",
+"The scan looks at package caches, project folders, Docker, WSL and editor caches. It only reads. You choose what to clean afterwards.",
+"L\u1ea7n qu\u00e9t xem cache c\u1ee7a g\u00f3i, th\u01b0 m\u1ee5c d\u1ef1 \u00e1n, Docker, WSL v\u00e0 cache tr\u00ecnh so\u1ea1n th\u1ea3o. N\u00f3 ch\u1ec9 \u0111\u1ecdc. Sau \u0111\u00f3 b\u1ea1n ch\u1ecdn nh\u1eefng g\u00ec c\u1ea7n d\u1ecdn.",
+"Tick suggested",
+"Ch\u1ecdn theo g\u1ee3i \u00fd",
+"Tick only what comes back by itself. In projects, only those you have not changed for a while (see Settings).",
+"Ch\u1ec9 ch\u1ecdn nh\u1eefng g\u00ec t\u1ef1 c\u00f3 l\u1ea1i. V\u1edbi d\u1ef1 \u00e1n, ch\u1ec9 ch\u1ecdn d\u1ef1 \u00e1n \u0111\u00e3 l\u00e2u b\u1ea1n kh\u00f4ng s\u1eeda (xem m\u1ee5c C\u00e0i \u0111\u1eb7t).",
+"Back up and restore Local Group Policy: Administrative Templates, security options and audit policy. Not included: registry changes made outside Group Policy, and policies set for single users.",
+"Sao l\u01b0u v\u00e0 kh\u00f4i ph\u1ee5c Local Group Policy: Administrative Templates, t\u00f9y ch\u1ecdn b\u1ea3o m\u1eadt v\u00e0 ch\u00ednh s\u00e1ch ki\u1ec3m tra (audit). Kh\u00f4ng g\u1ed3m: c\u00e1c thay \u0111\u1ed5i registry ngo\u00e0i Group Policy v\u00e0 ch\u00ednh s\u00e1ch ri\u00eang cho t\u1eebng ng\u01b0\u1eddi d\u00f9ng.",
+"LGPO.exe is needed first",
+"C\u1ea7n c\u00f3 LGPO.exe tr\u01b0\u1edbc",
+"Microsoft's tool for Local Group Policy. Winsoft checks its Microsoft signature before using it.",
+"C\u00f4ng c\u1ee5 c\u1ee7a Microsoft cho Local Group Policy. Winsoft ki\u1ec3m tra ch\u1eef k\u00fd Microsoft tr\u01b0\u1edbc khi d\u00f9ng.",
+"I have it...",
+"T\u00f4i c\u00f3 r\u1ed3i...",
+"Choose LGPO.exe on this PC",
+"Ch\u1ecdn LGPO.exe tr\u00ean m\u00e1y n\u00e0y",
+"Installs it with winget, or downloads it from Microsoft when winget is not available",
+"C\u00e0i b\u1eb1ng winget, ho\u1eb7c t\u1ea3i t\u1eeb Microsoft khi kh\u00f4ng c\u00f3 winget",
+"Description",
+"M\u00f4 t\u1ea3",
+"Optional, for example: before changing privacy policies",
+"Kh\u00f4ng b\u1eaft bu\u1ed9c, v\u00ed d\u1ee5: tr\u01b0\u1edbc khi \u0111\u1ed5i ch\u00ednh s\u00e1ch ri\u00eang t\u01b0",
+"Back up now",
+"Sao l\u01b0u ngay",
+"Date",
+"Ng\u00e0y",
+"Contains",
+"G\u1ed3m c\u00f3",
+"No backups in this folder yet.",
+"Ch\u01b0a c\u00f3 b\u1ea3n sao l\u01b0u n\u00e0o trong th\u01b0 m\u1ee5c n\u00e0y.",
+"Open folder",
+"M\u1edf th\u01b0 m\u1ee5c",
+"Also remove policies added since",
+"G\u1ee1 c\u1ea3 ch\u00ednh s\u00e1ch th\u00eam sau \u0111\u00f3",
+"On: Administrative Templates end up exactly as in the backup. Off: the backup is added on top of the current policy, and newer policies stay.",
+"B\u1eadt: Administrative Templates tr\u1edf v\u1ec1 \u0111\u00fang nh\u01b0 trong b\u1ea3n sao l\u01b0u. T\u1eaft: b\u1ea3n sao l\u01b0u \u0111\u01b0\u1ee3c th\u00eam v\u00e0o ch\u00ednh s\u00e1ch hi\u1ec7n t\u1ea1i v\u00e0 c\u00e1c ch\u00ednh s\u00e1ch m\u1edbi h\u01a1n \u0111\u01b0\u1ee3c gi\u1eef l\u1ea1i.",
+"Restore...",
+"Kh\u00f4i ph\u1ee5c...",
+"Changes are saved right away.",
+"Thay \u0111\u1ed5i \u0111\u01b0\u1ee3c l\u01b0u ngay.",
+"Winsoft opens its window again in the new language. Your ticked apps stay ticked.",
+"Winsoft m\u1edf l\u1ea1i c\u1eeda s\u1ed5 b\u1eb1ng ng\u00f4n ng\u1eef m\u1edbi. C\u00e1c \u1ee9ng d\u1ee5ng \u0111\u00e3 ch\u1ecdn v\u1eabn \u0111\u01b0\u1ee3c gi\u1eef.",
+"How to delete",
+"C\u00e1ch x\u00f3a",
+"Delete caches for good, move project folders to the Recycle Bin (recommended)",
+"X\u00f3a h\u1eb3n cache, chuy\u1ec3n th\u01b0 m\u1ee5c d\u1ef1 \u00e1n v\u00e0o Th\u00f9ng r\u00e1c (n\u00ean d\u00f9ng)",
+"Caches free space at once. Project folders can still be restored; their space comes back when you empty the Recycle Bin.",
+"Cache gi\u1ea3i ph\u00f3ng dung l\u01b0\u1ee3ng ngay. Th\u01b0 m\u1ee5c d\u1ef1 \u00e1n v\u1eabn kh\u00f4i ph\u1ee5c \u0111\u01b0\u1ee3c; dung l\u01b0\u1ee3ng c\u1ee7a ch\u00fang c\u00f3 l\u1ea1i khi b\u1ea1n d\u1ecdn Th\u00f9ng r\u00e1c.",
+"Move everything to the Recycle Bin",
+"Chuy\u1ec3n m\u1ecdi th\u1ee9 v\u00e0o Th\u00f9ng r\u00e1c",
+"Safest, but no space is freed until you empty the Recycle Bin. Slower for large caches.",
+"An to\u00e0n nh\u1ea5t, nh\u01b0ng ch\u01b0a gi\u1ea3i ph\u00f3ng dung l\u01b0\u1ee3ng cho \u0111\u1ebfn khi b\u1ea1n d\u1ecdn Th\u00f9ng r\u00e1c. Ch\u1eadm h\u01a1n v\u1edbi cache l\u1edbn.",
+"Delete everything for good",
+"X\u00f3a h\u1eb3n m\u1ecdi th\u1ee9",
+"Frees all space at once. Nothing can be restored.",
+"Gi\u1ea3i ph\u00f3ng to\u00e0n b\u1ed9 dung l\u01b0\u1ee3ng ngay. Kh\u00f4ng th\u1ec3 kh\u00f4i ph\u1ee5c g\u00ec.",
+"Loose files inside a cache folder, Docker and pnpm never use the Recycle Bin.",
+"File l\u1ebb trong th\u01b0 m\u1ee5c cache, Docker v\u00e0 pnpm kh\u00f4ng bao gi\u1edd d\u00f9ng Th\u00f9ng r\u00e1c.",
+"Project folders to scan",
+"Th\u01b0 m\u1ee5c d\u1ef1 \u00e1n c\u1ea7n qu\u00e9t",
+"Add folder...",
+"Th\u00eam th\u01b0 m\u1ee5c...",
+"Remove from list",
+"B\u1ecf kh\u1ecfi danh s\u00e1ch",
+"Suggest cleaning a project after",
+"G\u1ee3i \u00fd d\u1ecdn m\u1ed9t d\u1ef1 \u00e1n sau",
+"without changes",
+"kh\u00f4ng thay \u0111\u1ed5i",
+"Group Policy backups",
+"B\u1ea3n sao l\u01b0u Group Policy",
+"Change...",
+"\u0110\u1ed5i...",
+"Folders made by LGPO-Tool.bat (GPO_...) are listed too.",
+"Th\u01b0 m\u1ee5c do LGPO-Tool.bat t\u1ea1o (GPO_...) c\u0169ng \u0111\u01b0\u1ee3c li\u1ec7t k\u00ea.",
+"Copy serial number and addresses too",
+"Ch\u00e9p c\u1ea3 s\u1ed1 s\u00ea-ri v\u00e0 \u0111\u1ecba ch\u1ec9 m\u1ea1ng",
+"Leave this off when you post the specs in public",
+"\u0110\u1eebng b\u1eadt khi b\u1ea1n \u0111\u0103ng c\u1ea5u h\u00ecnh \u1edf n\u01a1i c\u00f4ng khai",
+"Refresh",
+"L\u00e0m m\u1edbi",
+"Copy specs",
+"Ch\u00e9p c\u1ea5u h\u00ecnh",
+"Open on GitHub",
+"M\u1edf tr\u00ean GitHub",
+"Report a problem",
+"B\u00e1o l\u1ed7i",
+"What it does",
+"Ch\u1ee9c n\u0103ng",
+"Shows what is installed and installs ticked apps with winget, pip, Chocolatey or Scoop. Imports UniGetUI lists, exports lists and standalone install scripts.",
+"Hi\u1ec7n nh\u1eefng g\u00ec \u0111\u00e3 c\u00e0i v\u00e0 c\u00e0i c\u00e1c \u1ee9ng d\u1ee5ng \u0111\u00e3 ch\u1ecdn b\u1eb1ng winget, pip, Chocolatey ho\u1eb7c Scoop. Nh\u1eadp danh s\u00e1ch UniGetUI, xu\u1ea5t danh s\u00e1ch v\u00e0 script c\u00e0i \u0111\u1eb7t \u0111\u1ed9c l\u1eadp.",
+"Cleans package caches, project folders, Docker, WSL disks, and editor and AI caches.",
+"D\u1ecdn cache c\u1ee7a g\u00f3i, th\u01b0 m\u1ee5c d\u1ef1 \u00e1n, Docker, \u0111\u0129a WSL, cache tr\u00ecnh so\u1ea1n th\u1ea3o v\u00e0 AI.",
+"Shows the specs of this PC. They stay on this PC.",
+"Hi\u1ec7n c\u1ea5u h\u00ecnh c\u1ee7a m\u00e1y n\u00e0y. Th\u00f4ng tin ch\u1ec9 \u1edf l\u1ea1i tr\u00ean m\u00e1y.",
+"Turns Windows settings on and off: Explorer, right-click menu, long paths, Spotlight and Widgets.",
+"B\u1eadt v\u00e0 t\u1eaft c\u00e1c thi\u1ebft l\u1eadp Windows: Explorer, menu chu\u1ed9t ph\u1ea3i, \u0111\u01b0\u1eddng d\u1eabn d\u00e0i, Spotlight v\u00e0 Widgets.",
+"Backs up and restores Local Group Policy with Microsoft's LGPO.exe.",
+"Sao l\u01b0u v\u00e0 kh\u00f4i ph\u1ee5c Local Group Policy b\u1eb1ng LGPO.exe c\u1ee7a Microsoft.",
+"Keyboard",
+"B\u00e0n ph\u00edm",
+"Ctrl+F searches the app list, Esc clears the search, Space or double-click ticks a row.",
+"Ctrl+F t\u00ecm trong danh s\u00e1ch \u1ee9ng d\u1ee5ng, Esc x\u00f3a \u00f4 t\u00ecm ki\u1ebfm, ph\u00edm c\u00e1ch ho\u1eb7c nh\u1ea5p \u0111\u00fap \u0111\u1ec3 ch\u1ecdn m\u1ed9t d\u00f2ng.",
+"A tick shows what is on now. Change the ticks, then press Apply. Unticking brings back the Windows default.",
+"D\u1ea5u ch\u1ecdn cho bi\u1ebft m\u1ee5c n\u00e0o \u0111ang b\u1eadt. \u0110\u1ed5i c\u00e1c d\u1ea5u ch\u1ecdn r\u1ed3i b\u1ea5m \u00c1p d\u1ee5ng. B\u1ecf ch\u1ecdn s\u1ebd tr\u1ea3 v\u1ec1 m\u1eb7c \u0111\u1ecbnh c\u1ee7a Windows.",
+"Closes open folder windows and reloads the taskbar, so changes to Explorer show up",
+"\u0110\u00f3ng c\u00e1c c\u1eeda s\u1ed5 th\u01b0 m\u1ee5c v\u00e0 t\u1ea3i l\u1ea1i thanh t\u00e1c v\u1ee5 \u0111\u1ec3 thay \u0111\u1ed5i c\u1ee7a Explorer hi\u1ec7n ra",
+"AI & Assistants",
+"AI & Tr\u1ee3 l\u00fd",
+"Browsers & Web",
+"Tr\u00ecnh duy\u1ec7t & Web",
+"winget installs an older build; the browser updates itself after install",
+"winget c\u00e0i b\u1ea3n c\u0169 h\u01a1n; tr\u00ecnh duy\u1ec7t t\u1ef1 c\u1eadp nh\u1eadt sau khi c\u00e0i",
+"Communication & Social",
+"Li\u00ean l\u1ea1c & M\u1ea1ng x\u00e3 h\u1ed9i",
+"Current Teams app; replaces Teams classic",
+"\u1ee8ng d\u1ee5ng Teams hi\u1ec7n t\u1ea1i; thay cho Teams classic",
+"Retired by Microsoft in 2025; use Microsoft Teams instead",
+"Microsoft \u0111\u00e3 ng\u1eebng t\u1eeb n\u0103m 2025; h\u00e3y d\u00f9ng Microsoft Teams",
+"Development & IDEs",
+"L\u1eadp tr\u00ecnh & IDE",
+"Vendor support has ended; install only for older apps that need it",
+"Nh\u00e0 s\u1ea3n xu\u1ea5t \u0111\u00e3 ng\u1eebng h\u1ed7 tr\u1ee3; ch\u1ec9 c\u00e0i cho \u1ee9ng d\u1ee5ng c\u0169 c\u1ea7n \u0111\u1ebfn",
+"Encode, decode and analyse data in the browser (GCHQ). Installed with Chocolatey.",
+"M\u00e3 h\u00f3a, gi\u1ea3i m\u00e3 v\u00e0 ph\u00e2n t\u00edch d\u1eef li\u1ec7u trong tr\u00ecnh duy\u1ec7t (GCHQ). C\u00e0i b\u1eb1ng Chocolatey.",
+"Fixed toolchain; Rustup (already in the list) manages and updates toolchains instead",
+"B\u1ed9 c\u00f4ng c\u1ee5 c\u1ed1 \u0111\u1ecbnh phi\u00ean b\u1ea3n; Rustup (\u0111\u00e3 c\u00f3 trong danh s\u00e1ch) qu\u1ea3n l\u00fd v\u00e0 c\u1eadp nh\u1eadt thay cho n\u00f3",
+"Security & Privacy",
+"B\u1ea3o m\u1eadt & Ri\u00eang t\u01b0",
+"Networking & Remote Access",
+"M\u1ea1ng & Truy c\u1eadp t\u1eeb xa",
+"Multimedia & Graphics",
+"\u0110a ph\u01b0\u01a1ng ti\u1ec7n & \u0110\u1ed3 h\u1ecda",
+"No security updates since 2016; install only if an old app needs it",
+"Kh\u00f4ng c\u00f3 b\u1ea3n v\u00e1 b\u1ea3o m\u1eadt t\u1eeb n\u0103m 2016; ch\u1ec9 c\u00e0i khi \u1ee9ng d\u1ee5ng c\u0169 c\u1ea7n \u0111\u1ebfn",
+"Virtual audio cable driver. Windows may need a restart before it works. Installed with Chocolatey.",
+"Driver c\u00e1p \u00e2m thanh \u1ea3o. Windows c\u00f3 th\u1ec3 c\u1ea7n kh\u1edfi \u0111\u1ed9ng l\u1ea1i tr\u01b0\u1edbc khi d\u00f9ng \u0111\u01b0\u1ee3c. C\u00e0i b\u1eb1ng Chocolatey.",
+"Office & Documents",
+"V\u0103n ph\u00f2ng & T\u00e0i li\u1ec7u",
+"Edit the custom ribbon (customUI XML) inside Office files. Installed with Chocolatey.",
+"S\u1eeda ribbon t\u00f9y ch\u1ec9nh (XML customUI) b\u00ean trong file Office. C\u00e0i b\u1eb1ng Chocolatey.",
+"Productivity & Desktop",
+"N\u0103ng su\u1ea5t & M\u00e0n h\u00ecnh",
+"Storage & Backup",
+"L\u01b0u tr\u1eef & Sao l\u01b0u",
+"System & Hardware",
+"H\u1ec7 th\u1ed1ng & Ph\u1ea7n c\u1ee9ng",
+"Command-line tool for Local Group Policy, used by the Group Policy page",
+"C\u00f4ng c\u1ee5 d\u00f2ng l\u1ec7nh cho Local Group Policy, d\u00f9ng trong trang Group Policy",
+"Free for personal use; paid licenses unlock more features",
+"Mi\u1ec5n ph\u00ed cho c\u00e1 nh\u00e2n; gi\u1ea5y ph\u00e9p tr\u1ea3 ph\u00ed m\u1edf th\u00eam t\u00ednh n\u0103ng",
+"Current Cinebench release (2024 or later) from the Microsoft Store",
+"B\u1ea3n Cinebench hi\u1ec7n t\u1ea1i (t\u1eeb 2024 tr\u1edf \u0111i) tr\u00ean Microsoft Store",
+"Gaming & Emulation",
+"Tr\u00f2 ch\u01a1i & Gi\u1ea3 l\u1eadp",
+"Replaces Origin",
+"Thay cho Origin",
+"Bethesda retired this launcher in 2022 and moved its games to Steam",
+"Bethesda \u0111\u00e3 ng\u1eebng launcher n\u00e0y n\u0103m 2022 v\u00e0 chuy\u1ec3n game sang Steam",
+"Runtimes & Libraries",
+"Runtime & Th\u01b0 vi\u1ec7n",
+".NET 9 is out of support; keep only for apps that still need it",
+".NET 9 \u0111\u00e3 h\u1ebft h\u1ed7 tr\u1ee3; ch\u1ec9 gi\u1eef cho \u1ee9ng d\u1ee5ng v\u1eabn c\u1ea7n \u0111\u1ebfn",
+".NET 8 support ended 2026-11-10; keep only for apps that still need it",
+".NET 8 h\u1ebft h\u1ed7 tr\u1ee3 ng\u00e0y 2026-11-10; ch\u1ec9 gi\u1eef cho \u1ee9ng d\u1ee5ng v\u1eabn c\u1ea7n \u0111\u1ebfn",
+".NET 7 support ended May 2024; install only for apps that still need it",
+".NET 7 h\u1ebft h\u1ed7 tr\u1ee3 t\u1eeb th\u00e1ng 5/2024; ch\u1ec9 c\u00e0i cho \u1ee9ng d\u1ee5ng v\u1eabn c\u1ea7n \u0111\u1ebfn",
+".NET 6 support ended Nov 2024; install only for apps that still need it",
+".NET 6 h\u1ebft h\u1ed7 tr\u1ee3 t\u1eeb th\u00e1ng 11/2024; ch\u1ec9 c\u00e0i cho \u1ee9ng d\u1ee5ng v\u1eabn c\u1ea7n \u0111\u1ebfn",
+".NET 5 support ended May 2022; install only for apps that still need it",
+".NET 5 h\u1ebft h\u1ed7 tr\u1ee3 t\u1eeb th\u00e1ng 5/2022; ch\u1ec9 c\u00e0i cho \u1ee9ng d\u1ee5ng v\u1eabn c\u1ea7n \u0111\u1ebfn",
+".NET Core 3.1 support ended Dec 2022; install only for apps that still need it",
+".NET Core 3.1 h\u1ebft h\u1ed7 tr\u1ee3 t\u1eeb th\u00e1ng 12/2022; ch\u1ec9 c\u00e0i cho \u1ee9ng d\u1ee5ng v\u1eabn c\u1ea7n \u0111\u1ebfn",
+".NET Core 3.1 support ended Dec 2022; install only for projects that still need it",
+".NET Core 3.1 h\u1ebft h\u1ed7 tr\u1ee3 t\u1eeb th\u00e1ng 12/2022; ch\u1ec9 c\u00e0i cho d\u1ef1 \u00e1n v\u1eabn c\u1ea7n \u0111\u1ebfn",
+"Fresh Windows Setup",
+"C\u00e0i m\u1edbi Windows",
+"Developer Setup",
+"M\u00e1y l\u1eadp tr\u00ecnh"
+]
+}
+'@
+
+# Names in their own language. Accents as character codes, because this file is plain ASCII.
+$LanguageNames = [ordered]@{
+    en = 'English'
+    vi = "Ti$([char]0x1EBF)ng Vi$([char]0x1EC7)t"
+}
+
+function Resolve-Language {
+    # 'auto' becomes the display language of Windows, or English when there is no translation
+    param([string]$Choice)
+    if ($Choice -ne 'auto') { return $Choice }
+    $windowsLanguage = [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
+    if (@($LanguageNames.Keys) -contains $windowsLanguage) { return $windowsLanguage }
+    return 'en'
+}
+
+$Settings = Read-WinsoftSettings
+$Language = Resolve-Language $Settings.Language
+$embeddedLanguage = ($EmbeddedTextsJson | ConvertFrom-Json).PSObject.Properties[$Language]
+if ($embeddedLanguage) {
+    # A flat list (text, translation, text, translation...): as JSON properties, two texts that
+    # differ only in upper and lower case would clash in PowerShell 5.1
+    $pairs = $embeddedLanguage.Value
+    for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) { $TextTable[$pairs[$i]] = $pairs[$i + 1] }
+}
+# ==============================================================================
 # Bootstrap.ps1 - find or install winget, Chocolatey and Scoop
 # Ensure-WingetInstalled is also copied, as text, into every generated install
-# script, so it must not call any other function from this project.
+# script, so it must not call any other function from this project except T, which is copied with it.
 # ==============================================================================
 
 function Ensure-WingetInstalled {
@@ -295,7 +1705,7 @@ function Ensure-WingetInstalled {
     }
     if (Get-Command winget.exe -ErrorAction SilentlyContinue) { return $true }
 
-    Write-Host "[!] winget was not found on this system. Starting automatic installation..." -ForegroundColor Yellow
+    Write-Host (T '[!] winget was not found on this system. Starting automatic installation...') -ForegroundColor Yellow
 
     # 2. Fast path: register an already staged AppInstaller package
     try {
@@ -303,11 +1713,11 @@ function Ensure-WingetInstalled {
         Start-Sleep -Seconds 2
         if (($env:PATH -split ';') -notcontains $appsDir) { $env:PATH += ";$appsDir" }
         if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
-            Write-Host "[+] winget registered successfully!" -ForegroundColor Green
+            Write-Host (T '[+] winget registered successfully!') -ForegroundColor Green
             return $true
         }
     } catch {
-        Write-Host "[*] AppInstaller not pre-staged. Downloading official dependencies and MSIX bundle..." -ForegroundColor Cyan
+        Write-Host (T '[*] AppInstaller not pre-staged. Downloading official dependencies and MSIX bundle...') -ForegroundColor Cyan
     }
 
     # 3. Full download and install
@@ -324,16 +1734,16 @@ function Ensure-WingetInstalled {
             'AMD64' { 'x64' }
             default { 'x86' }
         }
-        Write-Host "    -> Architecture: $arch" -ForegroundColor Gray
+        Write-Host ("    " + (T '-> Architecture: {0}' $arch)) -ForegroundColor Gray
 
         # Latest release from GitHub. The API allows 60 unauthenticated calls per hour per
         # public IP, so a busy office can hit the limit; everything below has a fallback.
         $release = $null
         try {
-            Write-Host "    -> Fetching latest winget release from GitHub..." -ForegroundColor Gray
+            Write-Host ("    " + (T '-> Fetching latest winget release from GitHub...')) -ForegroundColor Gray
             $release = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/winget-cli/releases/latest" -UseBasicParsing -ErrorAction Stop
         } catch {
-            Write-Host "    -> GitHub API not available ($($_.Exception.Message)). Using fallbacks." -ForegroundColor Gray
+            Write-Host ("    " + (T '-> GitHub API not available ({0}). Using fallbacks.' $($_.Exception.Message))) -ForegroundColor Gray
         }
 
         # 3a. Dependencies: prefer the dependency zip that ships with the same release, so the
@@ -344,26 +1754,26 @@ function Ensure-WingetInstalled {
             try {
                 $depZip = Join-Path $tempDir "Dependencies.zip"
                 $depDir = Join-Path $tempDir "Dependencies"
-                Write-Host "    -> Downloading release dependencies ($($depAsset.name))..." -ForegroundColor Gray
+                Write-Host ("    " + (T '-> Downloading release dependencies ({0})...' $($depAsset.name))) -ForegroundColor Gray
                 Invoke-WebRequest -Uri $depAsset.browser_download_url -OutFile $depZip -UseBasicParsing -ErrorAction Stop
                 Expand-Archive -Path $depZip -DestinationPath $depDir -Force
                 $depFiles = @(Get-ChildItem -Path $depDir -Recurse -Include *.appx, *.msix |
                     Where-Object { $_.FullName -match "(?i)[\\/_.]$arch[\\/_.]" })
             } catch {
-                Write-Host "    -> Dependency zip failed ($($_.Exception.Message)). Using fallback sources." -ForegroundColor Gray
+                Write-Host ("    " + (T '-> Dependency zip failed ({0}). Using fallback sources.' $($_.Exception.Message))) -ForegroundColor Gray
                 $depFiles = @()
             }
         }
         if ($depFiles.Count -eq 0) {
             # Fallback: VCLibs from Microsoft, UI.Xaml 2.8 from NuGet
             $vcLibsPath = Join-Path $tempDir "Microsoft.VCLibs.Desktop.appx"
-            Write-Host "    -> Downloading VCLibs Desktop Runtime ($arch)..." -ForegroundColor Gray
+            Write-Host ("    " + (T '-> Downloading VCLibs Desktop Runtime ({0})...' $arch)) -ForegroundColor Gray
             Invoke-WebRequest -Uri "https://aka.ms/Microsoft.VCLibs.$arch.14.00.Desktop.appx" -OutFile $vcLibsPath -UseBasicParsing -ErrorAction Stop
             $depFiles += Get-Item -LiteralPath $vcLibsPath
 
             $uiXamlZip     = Join-Path $tempDir "Microsoft.UI.Xaml.zip"
             $uiXamlExtract = Join-Path $tempDir "UIXaml"
-            Write-Host "    -> Downloading Microsoft.UI.Xaml 2.8..." -ForegroundColor Gray
+            Write-Host ("    " + (T '-> Downloading Microsoft.UI.Xaml 2.8...')) -ForegroundColor Gray
             Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.UI.Xaml/2.8.6" -OutFile $uiXamlZip -UseBasicParsing -ErrorAction Stop
             Expand-Archive -Path $uiXamlZip -DestinationPath $uiXamlExtract -Force
             $uiXamlAppx = Get-ChildItem -Path (Join-Path $uiXamlExtract "tools\AppX\$arch\Release") -Filter "*.appx" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -374,12 +1784,12 @@ function Ensure-WingetInstalled {
         $bundleUrl = if ($release) { ($release.assets | Where-Object { $_.name -like "*.msixbundle" } | Select-Object -First 1).browser_download_url } else { $null }
         if ([string]::IsNullOrWhiteSpace($bundleUrl)) { $bundleUrl = "https://aka.ms/getwinget" }
         $bundlePath = Join-Path $tempDir "Microsoft.DesktopAppInstaller.msixbundle"
-        Write-Host "    -> Downloading App Installer bundle..." -ForegroundColor Gray
+        Write-Host ("    " + (T '-> Downloading App Installer bundle...')) -ForegroundColor Gray
         Invoke-WebRequest -Uri $bundleUrl -OutFile $bundlePath -UseBasicParsing -ErrorAction Stop
 
         # Add-AppxPackage refuses packages that are not validly signed, so a tampered download
         # fails here instead of being installed.
-        Write-Host "    -> Installing dependencies and App Installer..." -ForegroundColor Cyan
+        Write-Host ("    " + (T '-> Installing dependencies and App Installer...')) -ForegroundColor Cyan
         foreach ($dep in $depFiles) {
             try {
                 Add-AppxPackage -Path $dep.FullName -ErrorAction Stop
@@ -392,14 +1802,14 @@ function Ensure-WingetInstalled {
 
         if (($env:PATH -split ';') -notcontains $appsDir) { $env:PATH += ";$appsDir" }
         if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
-            Write-Host "[+] winget installed successfully!" -ForegroundColor Green
+            Write-Host (T '[+] winget installed successfully!') -ForegroundColor Green
             return $true
         }
-        Write-Host "[X] App Installer was installed but winget.exe is still not found. Sign out and back in, then retry." -ForegroundColor Red
+        Write-Host (T '[X] App Installer was installed but winget.exe is still not found. Sign out and back in, then retry.') -ForegroundColor Red
         return $false
     } catch {
-        Write-Host "[X] Failed to install winget automatically: $($_.Exception.Message)" -ForegroundColor Red
-        Write-Host "    Please install 'App Installer' from the Microsoft Store manually." -ForegroundColor Yellow
+        Write-Host (T '[X] Failed to install winget automatically: {0}' $($_.Exception.Message)) -ForegroundColor Red
+        Write-Host ("    " + (T 'Please install ''App Installer'' from the Microsoft Store manually.')) -ForegroundColor Yellow
         return $false
     } finally {
         Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -463,10 +1873,10 @@ function Ensure-ChocoInstalled {
     if (-not (Test-Path -LiteralPath $chocoExe) -and -not (Get-Command choco.exe -ErrorAction SilentlyContinue)) {
         $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         if (-not $isAdmin) {
-            Write-Host 'Chocolatey can only be installed from an administrator PowerShell.' -ForegroundColor Red
+            Write-Host (T 'Chocolatey can only be installed from an administrator PowerShell.') -ForegroundColor Red
             return $false
         }
-        Write-Host 'Chocolatey is not installed. Installing it from community.chocolatey.org ...' -ForegroundColor Yellow
+        Write-Host (T 'Chocolatey is not installed. Installing it from community.chocolatey.org ...') -ForegroundColor Yellow
         # Chocolatey's documented install command, run in a child process so the installer can never close this window
         $installCmd = "Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))"
         $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($installCmd))
@@ -476,10 +1886,10 @@ function Ensure-ChocoInstalled {
         if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:ProgramData 'chocolatey' }
         $chocoExe = Join-Path $root 'bin\choco.exe'
         if (-not (Test-Path -LiteralPath $chocoExe)) {
-            Write-Host 'Chocolatey did not install. See the messages above.' -ForegroundColor Red
+            Write-Host (T 'Chocolatey did not install. See the messages above.') -ForegroundColor Red
             return $false
         }
-        Write-Host 'Chocolatey installed.' -ForegroundColor Green
+        Write-Host (T 'Chocolatey installed.') -ForegroundColor Green
     }
 
     $env:ChocolateyInstall = $root
@@ -500,7 +1910,7 @@ function Ensure-ScoopInstalled {
     $shims = Join-Path $root 'shims'
 
     if (-not (Test-Path -LiteralPath (Join-Path $shims 'scoop.ps1')) -and -not (Get-Command scoop -ErrorAction SilentlyContinue)) {
-        Write-Host 'Scoop is not installed. Installing it for this user from get.scoop.sh ...' -ForegroundColor Yellow
+        Write-Host (T 'Scoop is not installed. Installing it for this user from get.scoop.sh ...') -ForegroundColor Yellow
 
         # Scoop's commands are PowerShell scripts, so later windows need local scripts allowed.
         # Scoop documents RemoteSigned for the current user. A company Group Policy can still override it.
@@ -509,17 +1919,17 @@ function Ensure-ScoopInstalled {
         if (@('Restricted', 'AllSigned') -contains $cu -or ($cu -eq 'Undefined' -and @('Restricted', 'AllSigned', 'Undefined') -contains $lm)) {
             try { Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force -ErrorAction Stop } catch {}
             if ([string](Get-ExecutionPolicy -Scope CurrentUser) -eq 'RemoteSigned') {
-                Write-Host 'Set the PowerShell execution policy to RemoteSigned for this user, as Scoop needs.' -ForegroundColor Gray
+                Write-Host (T 'Set the PowerShell execution policy to RemoteSigned for this user, as Scoop needs.') -ForegroundColor Gray
             }
             else {
-                Write-Host 'Could not set the execution policy to RemoteSigned; scoop may not run in new windows.' -ForegroundColor Yellow
+                Write-Host (T 'Could not set the execution policy to RemoteSigned; scoop may not run in new windows.') -ForegroundColor Yellow
             }
         }
 
         $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         $tls = '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; '
         $installCmd = if ($isAdmin) {
-            Write-Host 'This window runs as administrator, so Scoop is installed with -RunAsAdmin.' -ForegroundColor Yellow
+            Write-Host (T 'This window runs as administrator, so Scoop is installed with -RunAsAdmin.') -ForegroundColor Yellow
             $tls + '& ([scriptblock]::Create((Invoke-RestMethod -Uri https://get.scoop.sh))) -RunAsAdmin'
         } else {
             $tls + 'Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression'
@@ -532,10 +1942,10 @@ function Ensure-ScoopInstalled {
         if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path $env:USERPROFILE 'scoop' }
         $shims = Join-Path $root 'shims'
         if (-not (Test-Path -LiteralPath (Join-Path $shims 'scoop.ps1'))) {
-            Write-Host 'Scoop did not install. See the messages above.' -ForegroundColor Red
+            Write-Host (T 'Scoop did not install. See the messages above.') -ForegroundColor Red
             return $false
         }
-        Write-Host 'Scoop installed.' -ForegroundColor Green
+        Write-Host (T 'Scoop installed.') -ForegroundColor Green
     }
 
     if (Test-Path -LiteralPath $shims) {
@@ -589,6 +1999,8 @@ function Get-InstallScriptContent {
         $lines.Add("# Scoop apps install for the current user. Scoop itself is installed first if it is missing.")
     }
     $lines.Add("")
+    $textIndex = $lines.Count
+    $lines.Add("")
     $lines.Add('$ErrorActionPreference = ''Continue''')
     $lines.Add('$ProgressPreference = ''SilentlyContinue''')
     $lines.Add('$runStamp = Get-Date -Format ''yyyyMMdd_HHmmss''')
@@ -601,17 +2013,17 @@ $results = New-Object System.Collections.Generic.List[object]
 # winget exit codes treated as success
 # https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md
 $wingetOkCodes = @{}
-$wingetOkCodes[0]           = 'Installed'
-$wingetOkCodes[-1978335189] = 'Already up to date'          # 0x8A15002B UPDATE_NOT_APPLICABLE
-$wingetOkCodes[-1978335135] = 'Already installed'           # 0x8A150061 PACKAGE_ALREADY_INSTALLED
-$wingetOkCodes[-1978334963] = 'Already installed'           # 0x8A15010D INSTALL_ALREADY_INSTALLED
-$wingetOkCodes[-1978334967] = 'Installed (restart needed)'  # 0x8A150109 INSTALL_REBOOT_REQUIRED_TO_FINISH
+$wingetOkCodes[0]           = (T 'Installed')
+$wingetOkCodes[-1978335189] = (T 'Already up to date')          # 0x8A15002B UPDATE_NOT_APPLICABLE
+$wingetOkCodes[-1978335135] = (T 'Already installed')           # 0x8A150061 PACKAGE_ALREADY_INSTALLED
+$wingetOkCodes[-1978334963] = (T 'Already installed')           # 0x8A15010D INSTALL_ALREADY_INSTALLED
+$wingetOkCodes[-1978334967] = (T 'Installed (restart needed)')  # 0x8A150109 INSTALL_REBOOT_REQUIRED_TO_FINISH
 
 # Chocolatey exit codes treated as success
 $chocoOkCodes = @{}
-$chocoOkCodes[0]    = 'Installed'
-$chocoOkCodes[1641] = 'Installed (restart started)'
-$chocoOkCodes[3010] = 'Installed (restart needed)'
+$chocoOkCodes[0]    = (T 'Installed')
+$chocoOkCodes[1641] = (T 'Installed (restart started)')
+$chocoOkCodes[3010] = (T 'Installed (restart needed)')
 
 function Update-SessionPath {
     # Reload PATH so tools installed earlier in this run (for example Python) can be found
@@ -630,13 +2042,13 @@ function Invoke-Pip {
         Select-Object -First 1
     if ($py)         { & $py.Source -m pip @PipArgs }
     elseif ($python) { & $python.Source -m pip @PipArgs }
-    else { throw 'Python was not found (py.exe or python.exe). Install Python first.' }
+    else { throw (T 'Python was not found (py.exe or python.exe). Install Python first.') }
 }
 
 function Write-StepHeader {
     param([string]$Name, [string]$Id)
     Write-Host '==========================================' -ForegroundColor Cyan
-    Write-Host ('Installing: {0} ({1})' -f $Name, $Id) -ForegroundColor Yellow
+    Write-Host ((T 'Installing: {0} ({1})') -f $Name, $Id) -ForegroundColor Yellow
 }
 
 function Add-StepResult {
@@ -652,8 +2064,8 @@ function Add-StepResult {
     if ($Reason) { $status = $Reason; $ok = $false }
     elseif ($IsWinget -and $wingetOkCodes.ContainsKey($c)) { $status = $wingetOkCodes[$c]; $ok = $true }
     elseif ($IsChoco -and $chocoOkCodes.ContainsKey($c)) { $status = $chocoOkCodes[$c]; $ok = $true }
-    elseif ($c -eq 0) { $status = 'Installed'; $ok = $true }
-    else { $status = ('Failed (exit {0} / 0x{1:X8})' -f $c, $c); $ok = $false }
+    elseif ($c -eq 0) { $status = (T 'Installed'); $ok = $true }
+    else { $status = ((T 'Failed (exit {0} / 0x{1:X8})') -f $c, $c); $ok = $false }
 
     $color = if ($ok) { 'Green' } else { 'Red' }
     Write-Host ('    -> {0}' -f $status) -ForegroundColor $color
@@ -667,7 +2079,7 @@ function Add-StepResult {
         param($List)
         foreach ($app in $List) {
             if (Test-PackageIdSafe $app.Id) { $app }
-            else { $lines.Add("Write-Host $(ConvertTo-PsSingleQuoted ('Skipped package with unsafe ID: ' + $app.Id)) -ForegroundColor Red") }
+            else { $lines.Add("Write-Host $(ConvertTo-PsSingleQuoted (T 'Skipped package with unsafe ID: {0}' $app.Id)) -ForegroundColor Red") }
         }
     }
     $wingetApps = @(& $safe $wingetApps)
@@ -682,9 +2094,9 @@ function Add-StepResult {
         $lines.Add("")
         $lines.Add('$wingetReady = Ensure-WingetInstalled')
         $lines.Add('if (-not $wingetReady) {')
-        $lines.Add('    Write-Host ''winget is not available, so the winget apps in this list are marked as failed.'' -ForegroundColor Red')
+        $lines.Add('    Write-Host (T ''winget is not available, so the winget apps in this list are marked as failed.'') -ForegroundColor Red')
         $lines.Add('    # A function wins over the missing winget.exe, so each winget line below just records a failure')
-        $lines.Add('    function winget { $global:LASTEXITCODE = -1; Write-Host ''    Skipped: winget is not available.'' -ForegroundColor Red }')
+        $lines.Add('    function winget { $global:LASTEXITCODE = -1; Write-Host (T ''Skipped: winget is not available.'') -ForegroundColor Red }')
         $lines.Add('}')
         $lines.Add("")
         foreach ($app in $wingetApps) {
@@ -735,13 +2147,14 @@ function Add-StepResult {
         $lines.Add('$chocoWorkerCode = @''')
         # param() has to be the first statement of a script, so it comes before the function
         $lines.Add('param([string]$ListPath, [string]$ResultPath, [string]$LogPath)')
+        $lines.Add((Get-TextCode ($BootstrapChocoCode + $ChocoWorkerTemplate)))
         $lines.Add($BootstrapChocoCode)
         $lines.Add($ChocoWorkerTemplate)
         $lines.Add('''@')
         $lines.Add(@'
 
 Write-Host '==========================================' -ForegroundColor Cyan
-Write-Host ('Chocolatey: installing {0} package(s) in an administrator window ...' -f $chocoPackages.Count) -ForegroundColor Yellow
+Write-Host ((T 'Chocolatey: installing {0} package(s) in an administrator window ...') -f $chocoPackages.Count) -ForegroundColor Yellow
 $chocoDir     = Join-Path $env:TEMP ('BatchInstall_choco_{0}' -f $runStamp)
 $null         = New-Item -ItemType Directory -Path $chocoDir -Force
 $chocoWorker  = Join-Path $chocoDir 'choco-worker.ps1'
@@ -758,7 +2171,7 @@ $chocoStartError = $null
 try {
     if ($isAdminNow) { Start-Process powershell.exe -ArgumentList $chocoArgs -NoNewWindow -Wait -ErrorAction Stop }
     else {
-        Write-Host '    Approve the administrator prompt to continue. Progress shows in the new window.' -ForegroundColor Gray
+        Write-Host ("    " + (T 'Approve the administrator prompt to continue. Progress shows in the new window.')) -ForegroundColor Gray
         Start-Process powershell.exe -ArgumentList $chocoArgs -Verb RunAs -Wait -ErrorAction Stop
     }
 }
@@ -772,13 +2185,13 @@ if (Test-Path -LiteralPath $chocoResults) {
 foreach ($p in $chocoPackages) {
     Write-StepHeader -Name $p.Name -Id $p.Id
     $key = $p.Id.ToLowerInvariant()
-    if ($chocoStartError) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason 'Not run: the administrator prompt was cancelled' }
-    elseif (-not $chocoCodes.ContainsKey($key)) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason 'No result: the Chocolatey window closed early' }
-    elseif ($chocoCodes[$key] -eq -2) { Add-StepResult -Name $p.Name -Id $p.Id -Code -2 -Reason 'Not run: Chocolatey could not be installed' }
+    if ($chocoStartError) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason (T 'Not run: the administrator prompt was cancelled') }
+    elseif (-not $chocoCodes.ContainsKey($key)) { Add-StepResult -Name $p.Name -Id $p.Id -Code -1 -Reason (T 'No result: the Chocolatey window closed early') }
+    elseif ($chocoCodes[$key] -eq -2) { Add-StepResult -Name $p.Name -Id $p.Id -Code -2 -Reason (T 'Not run: Chocolatey could not be installed') }
     else { Add-StepResult -Name $p.Name -Id $p.Id -Code $chocoCodes[$key] -IsChoco }
 }
-if ($chocoStartError) { Write-Host ('    The Chocolatey window did not start: {0}' -f $chocoStartError) -ForegroundColor Red }
-if (Test-Path -LiteralPath $chocoLog) { Write-Host ('Chocolatey log: {0}' -f $chocoLog) -ForegroundColor Gray }
+if ($chocoStartError) { Write-Host (("    " + (T 'The Chocolatey window did not start: {0}')) -f $chocoStartError) -ForegroundColor Red }
+if (Test-Path -LiteralPath $chocoLog) { Write-Host ((T 'Chocolatey log: {0}') -f $chocoLog) -ForegroundColor Gray }
 '@)
         $lines.Add("")
     }
@@ -811,7 +2224,7 @@ if (Test-Path -LiteralPath $chocoLog) { Write-Host ('Chocolatey log: {0}' -f $ch
         $lines.Add(@'
 
 Write-Host '==========================================' -ForegroundColor Cyan
-Write-Host 'Scoop: checking that Scoop is installed ...' -ForegroundColor Yellow
+Write-Host (T 'Scoop: checking that Scoop is installed ...') -ForegroundColor Yellow
 $scoopReady = Ensure-ScoopInstalled
 $scoopRoot = [Environment]::GetEnvironmentVariable('SCOOP', 'User')
 if ([string]::IsNullOrWhiteSpace($scoopRoot)) { $scoopRoot = Join-Path $env:USERPROFILE 'scoop' }
@@ -831,11 +2244,11 @@ if ($scoopReady -and $scoopBuckets.Count -gt 0) {
     foreach ($b in $scoopBuckets) {
         if (Test-Path -LiteralPath (Join-Path $scoopRoot "buckets\$b")) { continue }
         if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
-            Write-Host 'Scoop needs git to add buckets. Installing git with Scoop ...' -ForegroundColor Yellow
+            Write-Host (T 'Scoop needs git to add buckets. Installing git with Scoop ...') -ForegroundColor Yellow
             try { scoop install git } catch { Write-Host ('    [X] ' + $_.Exception.Message) -ForegroundColor Red }
             Use-ScoopPath
         }
-        Write-Host ('Adding Scoop bucket: {0}' -f $b) -ForegroundColor Yellow
+        Write-Host ((T 'Adding Scoop bucket: {0}') -f $b) -ForegroundColor Yellow
         try { scoop bucket add $b } catch { Write-Host ('    [X] ' + $_.Exception.Message) -ForegroundColor Red }
     }
 }
@@ -847,7 +2260,7 @@ if ($scoopReady -and $scoopBuckets.Count -gt 0) {
             $specLit   = ConvertTo-PsSingleQuoted $s.Spec
             $folderLit = ConvertTo-PsSingleQuoted $s.Folder
             $lines.Add("Write-StepHeader -Name $nameLit -Id $idLit")
-            $lines.Add("if (-not `$scoopReady) { Add-StepResult -Name $nameLit -Id $idLit -Code -2 -Reason 'Not run: Scoop could not be installed' }")
+            $lines.Add("if (-not `$scoopReady) { Add-StepResult -Name $nameLit -Id $idLit -Code -2 -Reason (T 'Not run: Scoop could not be installed') }")
             $lines.Add("else {")
             $lines.Add('    $stepCode = 0')
             $lines.Add("    try { Use-ScoopPath; `$global:LASTEXITCODE = 0; scoop install $specLit; `$stepCode = `$LASTEXITCODE }")
@@ -862,16 +2275,18 @@ if ($scoopReady -and $scoopBuckets.Count -gt 0) {
 
     $lines.Add(@'
 Write-Host ''
-Write-Host '================ SUMMARY ================' -ForegroundColor Cyan
+Write-Host (T 'Summary') -ForegroundColor Cyan
 $results | Format-Table Name, Id, Result -AutoSize | Out-String -Width 220 | Write-Host
 $failed = @($results | Where-Object { -not $_.Ok })
 if ($failed.Count -gt 0) {
-    Write-Host ('{0} of {1} package(s) failed. Log: {2}' -f $failed.Count, $results.Count, $logPath) -ForegroundColor Red
+    Write-Host ((T '{0} of {1} package(s) failed. Log: {2}') -f $failed.Count, $results.Count, $logPath) -ForegroundColor Red
 } else {
-    Write-Host ('All {0} package(s) finished successfully. Log: {1}' -f $results.Count, $logPath) -ForegroundColor Green
+    Write-Host ((T 'All {0} package(s) finished successfully. Log: {1}') -f $results.Count, $logPath) -ForegroundColor Green
 }
 try { Stop-Transcript | Out-Null } catch {}
 '@)
+    # The texts of the chosen language travel with the script, but only the ones it uses
+    $lines[$textIndex] = Get-TextCode ($lines -join "`r`n")
     return ($lines -join "`r`n")
 }
 
@@ -882,7 +2297,7 @@ $ChocoWorkerTemplate = @'
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 try { Start-Transcript -Path $LogPath -Append | Out-Null } catch {}
-$host.UI.RawUI.WindowTitle = 'Chocolatey - Batch Installer'
+$host.UI.RawUI.WindowTitle = (T 'Chocolatey - Batch Installer')
 
 # Windows PowerShell 5.1 passes a JSON array on as one object, so store it before @()
 $parsedList = Get-Content -LiteralPath $ListPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -904,7 +2319,7 @@ foreach ($p in $packages) {
 ConvertTo-Json -InputObject @($out.ToArray()) | Set-Content -LiteralPath $ResultPath -Encoding UTF8
 try { Stop-Transcript | Out-Null } catch {}
 if (@($out | Where-Object { @(0, 1641, 3010) -notcontains $_.Code }).Count -gt 0) {
-    Read-Host 'Some Chocolatey packages failed (see above). Press Enter to close this window'
+    Read-Host (T 'Some Chocolatey packages failed (see above). Press Enter to close this window')
 }
 '@
 
@@ -1108,8 +2523,20 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace WinsoftClean1
+namespace WinsoftClean2
 {
+    // Texts for what C# writes itself. Set from $TextTable; English when empty.
+    public static class Lang
+    {
+        public static Dictionary<string, string> Texts;
+        public static string T(string text, params object[] args)
+        {
+            string found;
+            if (Texts == null || !Texts.TryGetValue(text, out found)) { found = text; }
+            return args.Length > 0 ? string.Format(found, args) : found;
+        }
+    }
+
     public class CleanItem : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler PropertyChanged;
@@ -1133,7 +2560,7 @@ namespace WinsoftClean1
 
         private long _size;
         public long Size { get { return _size; } set { _size = value; Raise("Size"); Raise("SizeText"); } }
-        public string SizeText { get { return SizeKnown ? Disk.Format(_size) : "up to " + Disk.Format(_size); } }
+        public string SizeText { get { return SizeKnown ? Disk.Format(_size) : Lang.T("up to {0}", Disk.Format(_size)); } }
 
         private bool _isSelected;
         public bool IsSelected { get { return _isSelected; } set { if (_isSelected != value) { _isSelected = value; Raise("IsSelected"); } } }
@@ -1148,13 +2575,14 @@ namespace WinsoftClean1
             {
                 if (LastUsed == DateTime.MinValue) { return ""; }
                 int days = (int)(DateTime.UtcNow - LastUsed).TotalDays;
-                if (days <= 0) { return "Today"; }
-                if (days == 1) { return "Yesterday"; }
-                if (days < 60) { return days + " days ago"; }
-                if (days < 730) { return (days / 30) + " months ago"; }
-                return (days / 365) + " years ago";
+                if (days <= 0) { return Lang.T("Today"); }
+                if (days == 1) { return Lang.T("Yesterday"); }
+                if (days < 60) { return Lang.T("{0} days ago", days); }
+                if (days < 730) { return Lang.T("{0} months ago", days / 30); }
+                return Lang.T("{0} years ago", days / 365);
             }
         }
+        public string LevelText { get { return Lang.T(Level); } }
         public string LevelColor { get { return Level == "Automatic" ? "#15803D" : Level == "Reinstall" ? "#1D4ED8" : "#B45309"; } }
         public string LevelBackground { get { return Level == "Automatic" ? "#DCFCE7" : Level == "Reinstall" ? "#DBEAFE" : "#FEF3C7"; } }
     }
@@ -1341,14 +2769,14 @@ namespace WinsoftClean1
         public static string WhyUnsafe(string path, string[] keep, string[] system)
         {
             string full;
-            try { full = Path.GetFullPath(path); } catch (Exception) { return "The path is not valid"; }
+            try { full = Path.GetFullPath(path); } catch (Exception) { return Lang.T("The path is not valid"); }
             string real = FinalPath(full);
-            if (real == null) { return "The folder could not be opened"; }
+            if (real == null) { return Lang.T("The folder could not be opened"); }
             foreach (string p in new string[] { full, real })
             {
-                if (p.Length < 4 || p[1] != ':' || p[2] != '\\') { return "Not a folder on a local drive"; }
-                foreach (string k in keep) { if (!string.IsNullOrEmpty(k) && Under(k, p)) { return "It holds " + k; } }
-                foreach (string s in system) { if (!string.IsNullOrEmpty(s) && Under(p, s)) { return "It is a Windows system folder"; } }
+                if (p.Length < 4 || p[1] != ':' || p[2] != '\\') { return Lang.T("Not a folder on a local drive"); }
+                foreach (string k in keep) { if (!string.IsNullOrEmpty(k) && Under(k, p)) { return Lang.T("It holds {0}", k); } }
+                foreach (string s in system) { if (!string.IsNullOrEmpty(s) && Under(p, s)) { return Lang.T("It is a Windows system folder"); } }
             }
             return null;
         }
@@ -1393,14 +2821,14 @@ namespace WinsoftClean1
             string temp = Path.GetDirectoryName(path).TrimEnd('\\') + "\\.winsoft-del-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             if (MoveFileExW(Long(path), Long(temp), 0)) { return temp; }
             r.Failed++;
-            r.Error = "In use: " + LastError();
+            r.Error = Lang.T("In use: {0}", LastError());
             return null;
         }
 
         public static DeleteResult DeleteFolder(string path)
         {
             DeleteResult r = new DeleteResult();
-            if (IsLink(path)) { r.Failed = 1; r.Error = "It is a link"; return r; }
+            if (IsLink(path)) { r.Failed = 1; r.Error = Lang.T("It is a link"); return r; }
             string temp = SetAside(path, r);
             if (temp == null) { return r; }
             DeleteTree(temp, r);
@@ -1412,12 +2840,12 @@ namespace WinsoftClean1
         public static DeleteResult RecycleFolder(string path, IntPtr hwnd, CleanProgress progress)
         {
             DeleteResult r = new DeleteResult();
-            if (IsLink(path)) { r.Failed = 1; r.Error = "It is a link"; return r; }
+            if (IsLink(path)) { r.Failed = 1; r.Error = Lang.T("It is a link"); return r; }
             long bytes = Measure(path, progress).Bytes;
             if (progress.Cancel) { return r; }
             string temp = SetAside(path, r);
             if (temp == null) { return r; }
-            if (!MoveFileExW(Long(temp), Long(path), 0)) { r.Failed++; r.Error = "It is now named " + temp + ": " + LastError(); return r; }
+            if (!MoveFileExW(Long(temp), Long(path), 0)) { r.Failed++; r.Error = Lang.T("It is now named {0}: {1}", temp, LastError()); return r; }
 
             ShFileOp op = new ShFileOp();
             op.Hwnd = hwnd;
@@ -1431,7 +2859,7 @@ namespace WinsoftClean1
             finally { Marshal.FreeHGlobal(op.From); }
             if (!Exists(path)) { r.Bytes = bytes; return r; }
             r.Failed++;
-            r.Error = op.Aborted != 0 ? "Cancelled" : "The Recycle Bin did not accept it (code " + code + ")";
+            r.Error = op.Aborted != 0 ? Lang.T("Cancelled") : Lang.T("The Recycle Bin did not accept it (code {0})", code);
             return r;
         }
 
@@ -1440,7 +2868,7 @@ namespace WinsoftClean1
         {
             DeleteResult total = new DeleteResult();
             List<Entry> entries = List(path);
-            if (entries == null) { total.Failed = 1; total.Error = "The folder could not be opened"; return total; }
+            if (entries == null) { total.Failed = 1; total.Error = Lang.T("The folder could not be opened"); return total; }
             foreach (Entry e in entries)
             {
                 if (progress.Cancel) { break; }
@@ -1695,10 +3123,11 @@ $CleanScanScript = {
     # $Job also has: Rules, ProjectFolders, MinAgeDays
     param([hashtable]$Job)
     $ErrorActionPreference = 'Stop'
-    if (-not ('WinsoftClean1.Disk' -as [type])) { Add-Type -Language CSharp -TypeDefinition $Job.TypeCode }
+    if (-not ('WinsoftClean2.Disk' -as [type])) { Add-Type -Language CSharp -TypeDefinition $Job.TypeCode }
+    [WinsoftClean2.Lang]::Texts = $TextTable
     [Threading.Thread]::CurrentThread.Priority = 'BelowNormal'
     $progress = $Job.Progress
-    if ($null -eq $progress) { $progress = $Job.Progress = New-Object WinsoftClean1.CleanProgress }
+    if ($null -eq $progress) { $progress = $Job.Progress = New-Object WinsoftClean2.CleanProgress }
     $minBytes = 1MB
     $items  = New-Object System.Collections.Generic.List[object]
     $notes  = New-Object System.Collections.Generic.List[string]
@@ -1706,7 +3135,7 @@ $CleanScanScript = {
     function New-Item2 {
         param([string]$Name, [string]$Detail, [string]$Category, [string]$Action, [string]$Argument, [string[]]$Paths,
               [string]$Level, [string]$Note, [long]$Size, [bool]$SizeKnown = $true, [datetime]$LastUsed = [datetime]::MinValue, [bool]$Suggested)
-        $i = New-Object WinsoftClean1.CleanItem
+        $i = New-Object WinsoftClean2.CleanItem
         $i.Name = $Name; $i.Detail = $Detail; $i.Category = $Category; $i.Action = $Action; $i.Argument = $Argument; $i.Paths = $Paths
         $i.Level = $Level; $i.Note = $Note; $i.SizeKnown = $SizeKnown; $i.Size = $Size; $i.LastUsed = $LastUsed
         $i.Suggested = $Suggested; $i.IsSelected = $Suggested
@@ -1716,7 +3145,7 @@ $CleanScanScript = {
     # --- 1. Caches from the rules
     foreach ($rule in $Job.Rules) {
         if ($progress.Cancel) { break }
-        $progress.Text = $rule.Name
+        $progress.Text = T $rule.Name
         try {
             $base = [Environment]::ExpandEnvironmentVariables($rule.Path)
             $envValue = if ($rule.Env) { [Environment]::GetEnvironmentVariable($rule.Env) } else { $null }
@@ -1725,7 +3154,7 @@ $CleanScanScript = {
                 $base = ($envValue -split ';')[0].Trim('"')
                 if ($rule.EnvSub) { $base = Join-Path $base $rule.EnvSub }
             }
-            if (-not [IO.Path]::IsPathRooted($base) -or -not [WinsoftClean1.Disk]::IsDirectory($base)) { continue }
+            if (-not [IO.Path]::IsPathRooted($base) -or -not [WinsoftClean2.Disk]::IsDirectory($base)) { continue }
             $escaped = [Management.Automation.WildcardPattern]::Escape($base)
             if ($envValue -and $rule.Proof -and -not @($rule.Proof | Where-Object { Test-Path -Path (Join-Path $escaped $_) }).Count) { continue }
 
@@ -1740,19 +3169,19 @@ $CleanScanScript = {
             foreach ($set in $sets) {
                 $bytes = [long]0; $newest = [datetime]::MinValue
                 foreach ($p in $set) {
-                    $info = [WinsoftClean1.Disk]::Measure($p, $progress)
+                    $info = [WinsoftClean2.Disk]::Measure($p, $progress)
                     $bytes += $info.Bytes
                     if ($info.Newest -gt $newest) { $newest = $info.Newest }
                 }
                 if ($bytes -lt $minBytes) { continue }
-                $name = $rule.Name
+                $name = T $rule.Name
                 if ($rule.Each) {
                     $leaf = $set[0].Substring($base.TrimEnd('\').Length + 1) -replace '^hub\\(models|datasets|spaces)--', '' -replace '--', '/' -replace '\\', '/'
                     $name = "$name`: $leaf"
                 }
                 # One row per folder is removed whole; otherwise the folders stay and only get emptied
                 New-Item2 -Name $name -Detail $(if ($rule.Each) { $set[0] } else { $base }) -Category $rule.Category `
-                    -Action $(if ($rule.Each) { 'folder' } else { 'contents' }) -Paths $set -Level $rule.Level -Note $rule.Note `
+                    -Action $(if ($rule.Each) { 'folder' } else { 'contents' }) -Paths $set -Level $rule.Level -Note (T $rule.Note) `
                     -Size $bytes -LastUsed $newest -Suggested ($rule.Level -eq 'Automatic')
             }
         }
@@ -1764,13 +3193,13 @@ $CleanScanScript = {
         $pnpm = Get-Command pnpm.exe, pnpm.cmd -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($pnpm -and -not $progress.Cancel) {
             $progress.Text = 'pnpm store'
-            $r = [WinsoftClean1.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $pnpm.Name, 'store', 'path'), 20000)
+            $r = [WinsoftClean2.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $pnpm.Name, 'store', 'path'), 20000)
             $store = ($r.Out -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
-            if ($r.Code -eq 0 -and $store -and [WinsoftClean1.Disk]::IsDirectory($store.Trim())) {
-                $info = [WinsoftClean1.Disk]::Measure($store.Trim(), $progress)
+            if ($r.Code -eq 0 -and $store -and [WinsoftClean2.Disk]::IsDirectory($store.Trim())) {
+                $info = [WinsoftClean2.Disk]::Measure($store.Trim(), $progress)
                 if ($info.Bytes -ge $minBytes) {
-                    New-Item2 -Name 'pnpm store (unused packages)' -Detail $store.Trim() -Category 'Package caches' -Action 'pnpm' -Argument $pnpm.Name -Level 'Automatic' `
-                        -Note 'Runs "pnpm store prune", which removes only packages that no project uses.' -Size $info.Bytes -SizeKnown $false -LastUsed $info.Newest -Suggested $true
+                    New-Item2 -Name (T 'pnpm store (unused packages)') -Detail $store.Trim() -Category 'Package caches' -Action 'pnpm' -Argument $pnpm.Name -Level 'Automatic' `
+                        -Note (T 'Runs "pnpm store prune", which removes only packages that no project uses.') -Size $info.Bytes -SizeKnown $false -LastUsed $info.Newest -Suggested $true
                 }
             }
         }
@@ -1778,7 +3207,7 @@ $CleanScanScript = {
 
     # --- 2. Projects
     $git = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    $walker = New-Object WinsoftClean1.ProjectWalker
+    $walker = New-Object WinsoftClean2.ProjectWalker
     $seenRoots = @()
     foreach ($root in @($Job.ProjectFolders | Where-Object { $_ } | Sort-Object Length)) {
         if ($progress.Cancel) { break }
@@ -1786,8 +3215,8 @@ $CleanScanScript = {
         # A folder inside another chosen folder is already covered
         if (@($seenRoots | Where-Object { $r.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
         $seenRoots += $r
-        if ([WinsoftClean1.Disk]::IsDirectory($root)) { $walker.Walk($root, $progress) }
-        else { $notes.Add("Project folder not found: $root") }
+        if ([WinsoftClean2.Disk]::IsDirectory($root)) { $walker.Walk($root, $progress) }
+        else { $notes.Add((T 'Project folder not found: {0}' $root)) }
     }
 
     foreach ($group in @($walker.Found | Group-Object -Property Project, Kind)) {
@@ -1808,13 +3237,13 @@ $CleanScanScript = {
                         $batch = @($found[$i..([Math]::Min($i + 39, $found.Count - 1))])
                         $rel = [string[]]@($batch | ForEach-Object { $_.Path.Substring($project.TrimEnd('\').Length + 1).Replace('\', '/') })
                         $gitArgs = @('-C', $project, '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false')
-                        $tracked = [WinsoftClean1.Tool]::Run($git.Source, [string[]]($gitArgs + @('--literal-pathspecs', 'ls-files', '--') + $rel), 60000)
+                        $tracked = [WinsoftClean2.Tool]::Run($git.Source, [string[]]($gitArgs + @('--literal-pathspecs', 'ls-files', '--') + $rel), 60000)
                         if ($tracked.Code -ne 0) { $verified = $false; $keepList += $batch; continue }
                         $trackedLines = @($tracked.Out -split "`n" | Where-Object { $_ })
                         $ignored = @()
                         if ($first.NeedsGit) {
                             # check-ignore takes plain paths and refuses --literal-pathspecs
-                            $ig = [WinsoftClean1.Tool]::Run($git.Source, [string[]]($gitArgs + @('check-ignore', '--') + $rel), 60000)
+                            $ig = [WinsoftClean2.Tool]::Run($git.Source, [string[]]($gitArgs + @('check-ignore', '--') + $rel), 60000)
                             if ($ig.Code -gt 1) { $verified = $false }
                             $ignored = @($ig.Out -split "`n" | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('/') })
                         }
@@ -1835,26 +3264,26 @@ $CleanScanScript = {
             if ($found.Count -eq 0) { continue }
 
             $bytes = [long]0
-            foreach ($a in $found) { $bytes += [WinsoftClean1.Disk]::Measure($a.Path, $progress).Bytes }
+            foreach ($a in $found) { $bytes += [WinsoftClean2.Disk]::Measure($a.Path, $progress).Bytes }
             if ($bytes -lt $minBytes) { continue }
             $last = [datetime]::MinValue
             if ($walker.Newest.ContainsKey($project)) { $last = $walker.Newest[$project] }
 
-            $level = 'Automatic'; $note = 'Made again the next time you build or run the project.'
+            $level = 'Automatic'; $note = (T 'Made again the next time you build or run the project.')
             switch ($first.Kind) {
-                'node_modules' { $level = 'Reinstall'; $note = 'Run "npm install" (or pnpm, yarn, bun) in the project before you use it again.' }
+                'node_modules' { $level = 'Reinstall'; $note = (T 'Run "npm install" (or pnpm, yarn, bun) in the project before you use it again.') }
                 'Python environment' {
-                    $level = 'Reinstall'; $note = 'Create it again with "uv sync" or "pip install" before you use the project. Scheduled scripts that use this environment stop working until then.'
-                    if (@($found | Where-Object { -not $_.HasManifest }).Count) { $level = 'Check first'; $note = 'No requirements file or pyproject.toml next to it, so the list of installed packages exists only here.' }
+                    $level = 'Reinstall'; $note = (T 'Create it again with "uv sync" or "pip install" before you use the project. Scheduled scripts that use this environment stop working until then.')
+                    if (@($found | Where-Object { -not $_.HasManifest }).Count) { $level = 'Check first'; $note = (T 'No requirements file or pyproject.toml next to it, so the list of installed packages exists only here.') }
                 }
-                'Build output' { $level = 'Check first'; $note = 'Git ignores it, so it looks generated. Make sure nothing in it was made by hand or is being served.' }
-                '.NET build (bin, obj)' { $level = 'Check first'; $note = 'Git ignores it. Make sure no program is run from the bin folder.' }
-                'Unfinished cleanup' { $note = 'Left by an earlier cleanup that was interrupted.' }
+                'Build output' { $level = 'Check first'; $note = (T 'Git ignores it, so it looks generated. Make sure nothing in it was made by hand or is being served.') }
+                '.NET build (bin, obj)' { $level = 'Check first'; $note = (T 'Git ignores it. Make sure no program is run from the bin folder.') }
+                'Unfinished cleanup' { $note = (T 'Left by an earlier cleanup that was interrupted.') }
             }
-            if (-not $verified) { $level = 'Check first'; $note += ' Git could not confirm that no tracked file is inside.' }
+            if (-not $verified) { $level = 'Check first'; $note += (" " + (T 'Git could not confirm that no tracked file is inside.')) }
             $old = ($last -eq [datetime]::MinValue) -or (([datetime]::UtcNow - $last).TotalDays -ge $Job.MinAgeDays)
-            $detail = if ($found.Count -eq 1) { $found[0].Path } else { "$($found.Count) folders in $project" }
-            New-Item2 -Name ("{0}: {1}" -f (Split-Path -Leaf $project), $first.Kind) -Detail $detail -Category 'Projects' -Action 'folder' `
+            $detail = if ($found.Count -eq 1) { $found[0].Path } else { (T '{0} folders in {1}' $($found.Count) $project) }
+            New-Item2 -Name ("{0}: {1}" -f (Split-Path -Leaf $project), (T $first.Kind)) -Detail $detail -Category 'Projects' -Action 'folder' `
                 -Paths ([string[]]@($found | ForEach-Object { $_.Path })) -Level $level -Note $note -Size $bytes -LastUsed $last -Suggested ($level -eq 'Automatic' -and $old)
         }
         catch { $notes.Add("$project`: $($_.Exception.Message)") }
@@ -1874,20 +3303,20 @@ $CleanScanScript = {
             # Only the engine on this PC: a context can also point at a server
             $dockerHost = $env:DOCKER_HOST
             if (-not $dockerHost) {
-                $ctx = [WinsoftClean1.Tool]::Run($docker.Source, [string[]]@('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'), 15000)
+                $ctx = [WinsoftClean2.Tool]::Run($docker.Source, [string[]]@('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'), 15000)
                 $dockerHost = $ctx.Out.Trim()
             }
-            if ($dockerHost -notlike 'npipe:*') { if ($dockerHost) { $notes.Add("Docker was skipped: it is connected to $dockerHost, not to this PC.") } }
+            if ($dockerHost -notlike 'npipe:*') { if ($dockerHost) { $notes.Add((T 'Docker was skipped: it is connected to {0}, not to this PC.' $dockerHost)) } }
             else {
-                $df = [WinsoftClean1.Tool]::Run($docker.Source, [string[]]@('-H', $dockerHost, 'system', 'df', '--format', '{{.Type}}|{{.Reclaimable}}'), 60000)
-                if ($df.Code -ne 0) { $notes.Add('Docker is installed but not running. Start Docker Desktop and scan again to include images and build cache.') }
+                $df = [WinsoftClean2.Tool]::Run($docker.Source, [string[]]@('-H', $dockerHost, 'system', 'df', '--format', '{{.Type}}|{{.Reclaimable}}'), 60000)
+                if ($df.Code -ne 0) { $notes.Add((T 'Docker is installed but not running. Start Docker Desktop and scan again to include images and build cache.')) }
                 else {
                     $free = @{}
                     foreach ($l in ($df.Out -split "`n")) { $p = $l -split '\|'; if ($p.Count -eq 2) { $free[$p[0]] = ConvertFrom-DockerSize $p[1] } }
                     $rows = @(
-                        @('Build Cache', 'Docker build cache', 'builder prune', 'Automatic', 'The next image build is slower.'),
-                        @('Images', 'Docker images without a container', 'image prune', 'Reinstall', 'Images that no container uses. Pull or build them again when needed; images you built yourself and never pushed are lost.'),
-                        @('Containers', 'Stopped Docker containers', 'container prune', 'Check first', 'Files written inside a stopped container are lost. Volumes are kept.')
+                        @('Build Cache', (T 'Docker build cache'), 'builder prune', 'Automatic', (T 'The next image build is slower.')),
+                        @('Images', (T 'Docker images without a container'), 'image prune', 'Reinstall', (T 'Images that no container uses. Pull or build them again when needed; images you built yourself and never pushed are lost.')),
+                        @('Containers', (T 'Stopped Docker containers'), 'container prune', 'Check first', (T 'Files written inside a stopped container are lost. Volumes are kept.'))
                     )
                     foreach ($row in $rows) {
                         if ($free[$row[0]] -lt $minBytes) { continue }
@@ -1906,7 +3335,7 @@ $CleanScanScript = {
             $v = Get-ItemProperty -LiteralPath $key.PSPath
             if (-not $v.DistributionName -or -not $v.BasePath -or $v.DistributionName -like 'docker-desktop*') { continue }
             $file = if ($v.PSObject.Properties['VhdFileName'] -and $v.VhdFileName) { $v.VhdFileName } else { 'ext4.vhdx' }
-            $disks.Add(@("WSL disk: $($v.DistributionName)", (Join-Path ($v.BasePath -replace '^\\\\\?\\', '') $file), $v.DistributionName))
+            $disks.Add(@((T 'WSL disk: {0}' $($v.DistributionName)), (Join-Path ($v.BasePath -replace '^\\\\\?\\', '') $file), $v.DistributionName))
         }
         $dockerRoots = @((Join-Path $env:LOCALAPPDATA 'Docker\wsl'))
         $store = Join-Path $env:APPDATA 'Docker\settings-store.json'
@@ -1915,15 +3344,15 @@ $CleanScanScript = {
             if ($custom -and $custom.Value) { $dockerRoots += [string]$custom.Value }
         }
         foreach ($d in $dockerRoots) {
-            foreach ($f in @('disk\docker_data.vhdx', 'data\ext4.vhdx')) { $disks.Add(@('Docker Desktop disk', (Join-Path $d $f), '')) }
+            foreach ($f in @('disk\docker_data.vhdx', 'data\ext4.vhdx')) { $disks.Add(@((T 'Docker Desktop disk'), (Join-Path $d $f), '')) }
         }
         foreach ($d in $disks) {
             if (-not [IO.File]::Exists($d[1])) { continue }
             $size = ([IO.FileInfo]$d[1]).Length
             if ($size -lt 1GB) { continue }
-            if ($d[1] -notmatch '^[\x20-\x7E]+$') { $notes.Add("$($d[0]) cannot be compacted here: its path has characters diskpart may not read ($($d[1]))."); continue }
+            if ($d[1] -notmatch '^[\x20-\x7E]+$') { $notes.Add((T '{0} cannot be compacted here: its path has characters diskpart may not read ({1}).' $($d[0]) $($d[1]))); continue }
             New-Item2 -Name $d[0] -Detail $d[1] -Category 'Docker and WSL' -Action 'vhdx' -Argument $d[2] -Paths @($d[1]) -Level 'Check first' `
-                -Note 'Gives space that Linux no longer uses back to Windows. No files are deleted. Stops WSL and everything running in it, needs an admin prompt, and can take several minutes. Clean inside Linux or Docker first.' `
+                -Note (T 'Gives space that Linux no longer uses back to Windows. No files are deleted. Stops WSL and everything running in it, needs an admin prompt, and can take several minutes. Clean inside Linux or Docker first.') `
                 -Size $size -SizeKnown $false
         }
     } catch { $notes.Add("WSL: $($_.Exception.Message)") }
@@ -1934,11 +3363,11 @@ $CleanScanScript = {
 # Runs elevated. diskpart is the only built-in tool that compacts a virtual disk on every edition.
 $CompactWorkerCode = @'
 param([string]$ListPath)
-$host.UI.RawUI.WindowTitle = 'Compact virtual disks - Winsoft'
+$host.UI.RawUI.WindowTitle = (T 'Compact virtual disks - Winsoft')
 $parsed = Get-Content -LiteralPath $ListPath -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($vhd in @($parsed)) {
     if ($vhd -notmatch '^[A-Za-z]:\\[^"<>|?*]+\.vhdx$' -or -not (Test-Path -LiteralPath $vhd)) { continue }
-    Write-Host ('Compacting {0} ...' -f $vhd) -ForegroundColor Yellow
+    Write-Host ((T 'Compacting {0} ...') -f $vhd) -ForegroundColor Yellow
     $s = Join-Path $env:TEMP ('winsoft_diskpart_{0}.txt' -f [guid]::NewGuid().ToString('N'))
     try {
         Set-Content -LiteralPath $s -Encoding Ascii -Value @("select vdisk file=`"$vhd`"", 'attach vdisk readonly', 'compact vdisk', 'detach vdisk')
@@ -1975,15 +3404,15 @@ $CleanRunScript = {
                     $dockerHost, $verb = $item.Argument -split '\|'
                     $toolArgs = @('-H', $dockerHost) + ($verb -split ' ') + @('--force')
                     if ($verb -ne 'container prune') { $toolArgs += '--all' }
-                    $r = [WinsoftClean1.Tool]::Run((Get-Command docker.exe).Source, [string[]]$toolArgs, 1800000)
+                    $r = [WinsoftClean2.Tool]::Run((Get-Command docker.exe).Source, [string[]]$toolArgs, 1800000)
                 }
-                else { $r = [WinsoftClean1.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $item.Argument, 'store', 'prune'), 1800000) }
+                else { $r = [WinsoftClean2.Tool]::Run('cmd.exe', [string[]]@('/d', '/c', $item.Argument, 'store', 'prune'), 1800000) }
                 if ($r.Code -eq 0) {
                     $freed = if ($item.SizeKnown) { $item.Size } else { [long]0 }
                     $total += $freed
-                    Add-Report $item 'Cleaned' $freed $true
+                    Add-Report $item (T 'Cleaned') $freed $true
                 }
-                else { Add-Report $item $(if ($r.TimedOut) { 'Stopped after 30 minutes' } else { "Failed (exit $($r.Code))" }) 0 $false }
+                else { Add-Report $item $(if ($r.TimedOut) { (T 'Stopped after 30 minutes') } else { (T 'Failed (exit {0})' $($r.Code)) }) 0 $false }
                 continue
             }
 
@@ -1991,23 +3420,23 @@ $CleanRunScript = {
             $bytes = [long]0; $failed = 0; $why = $null
             foreach ($path in $item.Paths) {
                 if ($progress.Cancel) { break }
-                if (-not [WinsoftClean1.Disk]::Exists($path)) { continue }
+                if (-not [WinsoftClean2.Disk]::Exists($path)) { continue }
                 # Checked again here, right before deleting: the scan may be old by now
-                $unsafe = [WinsoftClean1.Disk]::WhyUnsafe($path, [string[]]$Job.Keep, [string[]]$Job.System)
+                $unsafe = [WinsoftClean2.Disk]::WhyUnsafe($path, [string[]]$Job.Keep, [string[]]$Job.System)
                 if ($unsafe) { $failed++; if (-not $why) { $why = $unsafe }; continue }
-                $r = if ($item.Action -eq 'contents') { [WinsoftClean1.Disk]::ClearFolder($path, $recycle, $Job.Hwnd, $progress) }
-                     elseif ($recycle) { [WinsoftClean1.Disk]::RecycleFolder($path, $Job.Hwnd, $progress) }
-                     else { [WinsoftClean1.Disk]::DeleteFolder($path) }
+                $r = if ($item.Action -eq 'contents') { [WinsoftClean2.Disk]::ClearFolder($path, $recycle, $Job.Hwnd, $progress) }
+                     elseif ($recycle) { [WinsoftClean2.Disk]::RecycleFolder($path, $Job.Hwnd, $progress) }
+                     else { [WinsoftClean2.Disk]::DeleteFolder($path) }
                 $bytes += $r.Bytes; $failed += $r.Failed
                 if (-not $why) { $why = $r.Error }
             }
             $total += $bytes
-            $done = if ($recycle) { 'In Recycle Bin' } else { 'Cleaned' }
-            if ($failed -eq 0) { Add-Report $item $(if ($progress.Cancel) { 'Stopped' } else { $done }) $bytes $true }
-            elseif ($bytes -gt 0) { Add-Report $item "Partly cleaned, $failed skipped. $why" $bytes $false }
-            else { Add-Report $item "Not cleaned. $why" 0 $false }
+            $done = if ($recycle) { (T 'In Recycle Bin') } else { (T 'Cleaned') }
+            if ($failed -eq 0) { Add-Report $item $(if ($progress.Cancel) { (T 'Stopped') } else { $done }) $bytes $true }
+            elseif ($bytes -gt 0) { Add-Report $item (T 'Partly cleaned, {0} skipped. {1}' $failed $why) $bytes $false }
+            else { Add-Report $item (T 'Not cleaned. {0}' $why) 0 $false }
         }
-        catch { Add-Report $item "Failed: $($_.Exception.Message)" 0 $false }
+        catch { Add-Report $item (T 'Failed: {0}' $($_.Exception.Message)) 0 $false }
     }
 
     # Virtual disks last, so space freed inside them above can be given back too
@@ -2019,11 +3448,11 @@ $CleanRunScript = {
             foreach ($v in $vhds) {
                 if (-not $v.Argument) { continue }
                 # Tell the disk which blocks are free; without this, compacting finds little
-                $progress.Text = "$($v.Name): marking free space"
-                $null = [WinsoftClean1.Tool]::Run($wsl, [string[]]@('-d', $v.Argument, '-u', 'root', '--', 'fstrim', '-a'), 300000)
+                $progress.Text = (T '{0}: marking free space' $($v.Name))
+                $null = [WinsoftClean2.Tool]::Run($wsl, [string[]]@('-d', $v.Argument, '-u', 'root', '--', 'fstrim', '-a'), 300000)
             }
-            $progress.Text = 'Stopping WSL'
-            $null = [WinsoftClean1.Tool]::Run($wsl, [string[]]@('--shutdown'), 60000)
+            $progress.Text = (T 'Stopping WSL')
+            $null = [WinsoftClean2.Tool]::Run($wsl, [string[]]@('--shutdown'), 60000)
             Start-Sleep -Seconds 8     # WSL lets go of its disks a few seconds after the shutdown
             $id = [guid]::NewGuid().ToString('N')
             $listFile = Join-Path $env:TEMP "winsoft_vhd_$id.json"
@@ -2032,15 +3461,15 @@ $CleanRunScript = {
             Set-Content -LiteralPath $workerFile -Value $Job.CompactWorker -Encoding UTF8
             $before = @{}
             foreach ($v in $vhds) { $before[$v.Paths[0]] = ([IO.FileInfo]$v.Paths[0]).Length }
-            $progress.Text = 'Compacting virtual disks (see the administrator window)'
+            $progress.Text = (T 'Compacting virtual disks (see the administrator window)')
             Start-Process powershell.exe -Verb RunAs -Wait -ErrorAction Stop -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$workerFile`"", '-ListPath', "`"$listFile`"")
             foreach ($v in $vhds) {
                 $freed = $before[$v.Paths[0]] - ([IO.FileInfo]$v.Paths[0]).Length
-                if ($freed -gt 0) { $total += $freed; Add-Report $v 'Compacted' $freed $true }
-                else { Add-Report $v 'No space to give back, or the disk was in use' 0 $false }
+                if ($freed -gt 0) { $total += $freed; Add-Report $v (T 'Compacted') $freed $true }
+                else { Add-Report $v (T 'No space to give back, or the disk was in use') 0 $false }
             }
         }
-        catch { foreach ($v in $vhds) { Add-Report $v "Not compacted: $($_.Exception.Message)" 0 $false } }
+        catch { foreach ($v in $vhds) { Add-Report $v (T 'Not compacted: {0}' $($_.Exception.Message)) 0 $false } }
         finally { foreach ($f in @($listFile, $workerFile)) { if ($f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } }
     }
     return [PSCustomObject]@{ Report = $report.ToArray(); Bytes = $total; Cancelled = $progress.Cancel }
@@ -2110,10 +3539,10 @@ function Get-PolicyBackups {
         $parts = New-Object System.Collections.Generic.List[string]
         if ($gpo) {
             $sys = Join-Path $gpo.FullName 'DomainSysvol\GPO'
-            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\registry.pol')) { $parts.Add('Computer') }
-            if (Test-Path -LiteralPath (Join-Path $sys 'User\registry.pol')) { $parts.Add('User') }
-            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\microsoft\windows nt\SecEdit\GptTmpl.inf')) { $parts.Add('Security') }
-            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\microsoft\windows nt\Audit\audit.csv')) { $parts.Add('Audit') }
+            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\registry.pol')) { $parts.Add((T 'Computer')) }
+            if (Test-Path -LiteralPath (Join-Path $sys 'User\registry.pol')) { $parts.Add((T 'User')) }
+            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\microsoft\windows nt\SecEdit\GptTmpl.inf')) { $parts.Add((T 'Security')) }
+            if (Test-Path -LiteralPath (Join-Path $sys 'Machine\microsoft\windows nt\Audit\audit.csv')) { $parts.Add((T 'Audit')) }
         }
         [PSCustomObject]@{
             Name        = $dir.Name
@@ -2123,7 +3552,7 @@ function Get-PolicyBackups {
             DateText    = $date.ToString('yyyy-MM-dd HH:mm')
             Description = $description
             Computer    = $computer
-            Contents    = $(if (-not $gpo) { 'Incomplete' } elseif ($parts.Count) { $parts -join ', ' } else { 'No settings' })
+            Contents    = $(if (-not $gpo) { (T 'Incomplete') } elseif ($parts.Count) { $parts -join ', ' } else { (T 'No settings') })
             IsComplete  = [bool]$gpo
         }
     }
@@ -2134,7 +3563,7 @@ function Get-PolicyBackups {
 $PolicyWorkerCode = @'
 param([string]$JobPath)
 $ErrorActionPreference = 'Stop'
-$host.UI.RawUI.WindowTitle = 'Local Group Policy - Winsoft'
+$host.UI.RawUI.WindowTitle = (T 'Local Group Policy - Winsoft')
 $job = Get-Content -LiteralPath $JobPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $utf8 = New-Object System.Text.UTF8Encoding $false
 
@@ -2153,14 +3582,14 @@ function Backup-Policy {
     param([string]$Description)
     $name = 'GPO_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
     $dest = Join-Path $job.Folder $name
-    if (Test-Path -LiteralPath $dest) { throw "The folder $dest already exists." }
+    if (Test-Path -LiteralPath $dest) { throw (T 'The folder {0} already exists.' $dest) }
     $null = New-Item -ItemType Directory -Path $dest -Force
     $clean = ($Description -replace '["\r\n]', ' ').Trim().TrimEnd('\')
-    if (-not $clean) { $clean = "Backup $name" }
-    Write-Host "Backing up to $dest" -ForegroundColor Yellow
+    if (-not $clean) { $clean = (T 'Backup {0}' $name) }
+    Write-Host (T 'Backing up to {0}' $dest) -ForegroundColor Yellow
     $code = Invoke-Lgpo -LgpoArgs @('/b', $dest, '/n', $clean) -Log (Join-Path $dest 'lgpo_backup.log')
-    if ($code -ne 0) { throw "LGPO backup failed with exit code $code. See lgpo_backup.log in $dest" }
-    if (-not (Get-ChildItem -LiteralPath $dest -Directory -Filter '{*}')) { throw "LGPO made no backup folder in $dest" }
+    if ($code -ne 0) { throw (T 'LGPO backup failed with exit code {0}. See lgpo_backup.log in {1}' $code $dest) }
+    if (-not (Get-ChildItem -LiteralPath $dest -Directory -Filter '{*}')) { throw (T 'LGPO made no backup folder in {0}' $dest) }
     $info = @($clean, "Computer : $env:COMPUTERNAME", "User     : $env:USERDOMAIN\$env:USERNAME", "Date     : $($name.Substring(4))", [Environment]::OSVersion.VersionString)
     [IO.File]::WriteAllText((Join-Path $dest 'info.txt'), ($info -join "`r`n") + "`r`n", $utf8)
     return $dest
@@ -2169,16 +3598,16 @@ function Backup-Policy {
 $result = @{ Ok = $false; Message = ''; Backup = '' }
 try {
     $sig = Get-AuthenticodeSignature -LiteralPath $job.Lgpo
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw 'LGPO.exe has no valid Microsoft signature.' }
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw (T 'LGPO.exe has no valid Microsoft signature.') }
 
     if ($job.Action -eq 'backup') {
         $result.Backup = Backup-Policy -Description $job.Description
-        $result.Message = 'Backup saved.'
+        $result.Message = (T 'Backup saved.')
     }
     else {
-        if (-not (Test-Path -LiteralPath $job.GpoFolder -PathType Container)) { throw "Backup not found: $($job.GpoFolder)" }
+        if (-not (Test-Path -LiteralPath $job.GpoFolder -PathType Container)) { throw (T 'Backup not found: {0}' $($job.GpoFolder)) }
         # Always keep a way back. If this backup fails, nothing is changed.
-        $result.Backup = Backup-Policy -Description ('Before restoring ' + $job.Description)
+        $result.Backup = Backup-Policy -Description (((T 'Before restoring') + " ") + $job.Description)
 
         # LGPO only adds and overwrites. To get back to the state of the backup, the current
         # Administrative Templates settings have to be moved out of the way first.
@@ -2194,19 +3623,19 @@ try {
                     }
                 }
             }
-            Write-Host "Restoring $($job.GpoFolder)" -ForegroundColor Yellow
+            Write-Host (T 'Restoring {0}' $($job.GpoFolder)) -ForegroundColor Yellow
             $code = Invoke-Lgpo -LgpoArgs @('/g', $job.GpoFolder) -Log (Join-Path $result.Backup 'lgpo_restore.log')
-            if ($code -ne 0) { throw "LGPO restore failed with exit code $code." }
+            if ($code -ne 0) { throw (T 'LGPO restore failed with exit code {0}.' $code) }
         }
         catch {
             foreach ($m in $moved) { Copy-Item -LiteralPath $m[1] -Destination $m[0] -Force }
             throw
         }
-        Write-Host 'Refreshing policy' -ForegroundColor Yellow
+        Write-Host (T 'Refreshing policy') -ForegroundColor Yellow
         $ErrorActionPreference = 'Continue'
         $global:LASTEXITCODE = 0
         & "$env:SystemRoot\System32\gpupdate.exe" /force | Out-Host
-        $result.Message = if ($LASTEXITCODE -eq 0) { 'Policy restored.' } else { "Policy restored, but gpupdate ended with code $LASTEXITCODE." }
+        $result.Message = if ($LASTEXITCODE -eq 0) { (T 'Policy restored.') } else { (T 'Policy restored, but gpupdate ended with code {0}.' $LASTEXITCODE) }
     }
     $result.Ok = $true
 }
@@ -2244,8 +3673,8 @@ $LgpoSetupScript = {
         Invoke-WebRequest -Uri $Job.Url -OutFile $zip -UseBasicParsing
         Expand-Archive -LiteralPath $zip -DestinationPath $temp -Force
         $exe = Get-ChildItem -LiteralPath $temp -Recurse -Filter 'LGPO.exe' | Select-Object -First 1
-        if (-not $exe) { throw 'LGPO.exe is not in the downloaded file.' }
-        if (-not (Test-Signed $exe.FullName)) { throw 'The downloaded LGPO.exe has no valid Microsoft signature.' }
+        if (-not $exe) { throw (T 'LGPO.exe is not in the downloaded file.') }
+        if (-not (Test-Signed $exe.FullName)) { throw (T 'The downloaded LGPO.exe has no valid Microsoft signature.') }
         $dir = Split-Path -Parent $Job.Target
         if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
         Copy-Item -LiteralPath $exe.FullName -Destination $Job.Target -Force
@@ -2272,14 +3701,14 @@ $SpecScanScript = {
         param([string]$Label, $Value, [double]$Percent = -1, [switch]$Private)
         $text = ([string]$Value).Trim()
         if (-not $text) { return }
-        $script:rows.Add([PSCustomObject]@{ Label = $Label; Value = $text; Percent = $Percent; HasBar = ($Percent -ge 0); IsPrivate = [bool]$Private })
+        $script:rows.Add([PSCustomObject]@{ Label = (T $Label); Value = $text; Percent = $Percent; HasBar = ($Percent -ge 0); IsPrivate = [bool]$Private })
     }
     function Add-Section {
         # One part that cannot be read must not hide the others
         param([string]$Title, [int]$Column, [scriptblock]$Read)
         $script:rows = New-Object System.Collections.Generic.List[object]
-        try { . $Read } catch { Add-Row 'Not complete' "Windows did not give all details: $($_.Exception.Message)" }
-        if ($script:rows.Count) { $sections.Add([PSCustomObject]@{ Title = $Title; Column = $Column; Rows = $script:rows.ToArray() }) }
+        try { . $Read } catch { Add-Row 'Not complete' (T 'Windows did not give all details: {0}' $($_.Exception.Message)) }
+        if ($script:rows.Count) { $sections.Add([PSCustomObject]@{ Title = (T $Title); Column = $Column; Rows = $script:rows.ToArray() }) }
     }
     function Get-Cim {
         param([string]$Class, [string]$Namespace = 'root/cimv2', [string]$Filter)
@@ -2311,16 +3740,16 @@ $SpecScanScript = {
         $cs = Get-Cim Win32_ComputerSystem | Select-Object -First 1
         Add-Row 'Name' $env:COMPUTERNAME
         Add-Row 'Model' ((@((Get-RealText $cs.Manufacturer), (Get-RealText $cs.Model)) | Where-Object { $_ }) -join ' ')
-        $kind = @{ 1 = 'Desktop'; 2 = 'Laptop or tablet'; 3 = 'Workstation'; 4 = 'Server'; 5 = 'Small office server'; 7 = 'Server' }[[int]$cs.PCSystemType]
+        $kind = @{ 1 = (T 'Desktop'); 2 = (T 'Laptop or tablet'); 3 = (T 'Workstation'); 4 = (T 'Server'); 5 = (T 'Small office server'); 7 = (T 'Server') }[[int]$cs.PCSystemType]
         Add-Row 'Type' $kind
-        Add-Row $(if ($cs.PartOfDomain) { 'Domain' } else { 'Workgroup' }) $cs.Domain
+        Add-Row $(if ($cs.PartOfDomain) { (T 'Domain') } else { (T 'Workgroup') }) $cs.Domain
         $board = Get-Cim Win32_BaseBoard | Select-Object -First 1
         Add-Row 'Motherboard' ((@((Get-RealText $board.Manufacturer), (Get-RealText $board.Product)) | Where-Object { $_ }) -join ' ')
         $bios = Get-Cim Win32_BIOS | Select-Object -First 1
         $biosDate = if ($bios.ReleaseDate) { ' (' + ([datetime]$bios.ReleaseDate).ToString('yyyy-MM-dd') + ')' } else { '' }
         Add-Row 'BIOS' "$($bios.SMBIOSBIOSVersion)$biosDate"
         Add-Row 'Serial number' (Get-RealText $bios.SerialNumber) -Private
-        foreach ($b in (Get-Cim Win32_Battery)) { Add-Row 'Battery' "$($b.EstimatedChargeRemaining)% charged" ([Math]::Min(100, [double]$b.EstimatedChargeRemaining)) }
+        foreach ($b in (Get-Cim Win32_Battery)) { Add-Row 'Battery' (T '{0}% charged' $($b.EstimatedChargeRemaining)) ([Math]::Min(100, [double]$b.EstimatedChargeRemaining)) }
     }
 
     Add-Section 'Windows' 0 {
@@ -2331,17 +3760,17 @@ $SpecScanScript = {
         $ubr = Get-RegValue $cv 'UBR'
         Add-Row 'Build' $(if ($null -ne $ubr) { "$($os.BuildNumber).$ubr" } else { $os.BuildNumber })
         Add-Row 'Architecture' $os.OSArchitecture
-        if ($os.InstallDate) { Add-Row 'Installed' ([datetime]$os.InstallDate).ToString('yyyy-MM-dd') }
+        if ($os.InstallDate) { Add-Row 'Installed on' ([datetime]$os.InstallDate).ToString('yyyy-MM-dd') }
         if ($os.LastBootUpTime) {
             $up = (Get-Date) - [datetime]$os.LastBootUpTime
-            $upText = if ($up.TotalDays -ge 1) { "$([int][Math]::Floor($up.TotalDays)) d $($up.Hours) h" } else { "$($up.Hours) h $($up.Minutes) min" }
-            Add-Row 'Running for' "$upText (since $(([datetime]$os.LastBootUpTime).ToString('yyyy-MM-dd HH:mm')))"
+            $upText = if ($up.TotalDays -ge 1) { (T '{0} d {1} h' $([int][Math]::Floor($up.TotalDays)) $($up.Hours)) } else { (T '{0} h {1} min' $($up.Hours) $($up.Minutes)) }
+            Add-Row 'Running for' (T '{0} (since {1})' $upText $(([datetime]$os.LastBootUpTime).ToString('yyyy-MM-dd HH:mm')))
         }
         $secureBoot = Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' 'UEFISecureBootEnabled'
-        Add-Row 'Secure Boot' $(if ($secureBoot -eq 1) { 'On' } elseif ($null -ne $secureBoot) { 'Off' } else { 'Not supported (legacy BIOS mode)' })
+        Add-Row 'Secure Boot' $(if ($secureBoot -eq 1) { (T 'On') } elseif ($null -ne $secureBoot) { (T 'Off') } else { (T 'Not supported (legacy BIOS mode)') })
         # Win32_Tpm needs admin rights; the device list does not
         $tpm = Get-Cim Win32_PnPEntity -Filter "PNPClass = 'SecurityDevices'" | Where-Object { $_.Name -match 'Trusted Platform Module|TPM' } | Select-Object -First 1
-        Add-Row 'TPM' $(if ($tpm) { $tpm.Name } else { 'Not found' })
+        Add-Row 'TPM' $(if ($tpm) { $tpm.Name } else { (T 'Not found') })
     }
 
     Add-Section 'Processor' 0 {
@@ -2349,12 +3778,12 @@ $SpecScanScript = {
         $hypervisor = [bool](Get-Cim Win32_ComputerSystem | Select-Object -First 1).HypervisorPresent
         foreach ($cpu in $cpus) {
             Add-Row 'Name' (($cpu.Name -replace '\((R|TM)\)', '') -replace '\s+', ' ')
-            Add-Row 'Cores' "$($cpu.NumberOfCores) cores, $($cpu.NumberOfLogicalProcessors) threads"
+            Add-Row 'Cores' (T '{0} cores, {1} threads' $($cpu.NumberOfCores) $($cpu.NumberOfLogicalProcessors))
             if ($cpu.MaxClockSpeed) { Add-Row 'Base speed' (([double]$cpu.MaxClockSpeed / 1000).ToString('0.0#', $inv) + ' GHz') }
             if ($cpu.L3CacheSize) { Add-Row 'L3 cache' (Format-Size ([double]$cpu.L3CacheSize * 1KB)) }
         }
         # With Hyper-V or WSL running, Windows reports the firmware flag as off
-        Add-Row 'Virtualization' $(if ($hypervisor -or $cpus[0].VirtualizationFirmwareEnabled) { 'On' } else { 'Off' })
+        Add-Row 'Virtualization' $(if ($hypervisor -or $cpus[0].VirtualizationFirmwareEnabled) { (T 'On') } else { (T 'Off') })
     }
 
     Add-Section 'Memory' 0 {
@@ -2364,18 +3793,18 @@ $SpecScanScript = {
         $free = [double]$os.FreePhysicalMemory * 1KB
         $installed = [double]0
         foreach ($s in $sticks) { $installed += [double]$s.Capacity }
-        if ($installed -gt 0) { Add-Row 'Installed' "$(Format-Size $installed) ($(Format-Size $total) usable)" } else { Add-Row 'Usable' (Format-Size $total) }
-        if ($total -gt 0) { Add-Row 'In use' "$(Format-Size ($total - $free)) of $(Format-Size $total)" (100 * ($total - $free) / $total) }
+        if ($installed -gt 0) { Add-Row 'Total' (T '{0} ({1} usable)' $(Format-Size $installed) $(Format-Size $total)) } else { Add-Row 'Usable' (Format-Size $total) }
+        if ($total -gt 0) { Add-Row 'In use' (T '{0} of {1}' $(Format-Size ($total - $free)) $(Format-Size $total)) (100 * ($total - $free) / $total) }
         $types = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
         $slots = 0
         foreach ($a in (Get-Cim Win32_PhysicalMemoryArray)) { if ($a.Use -eq 3) { $slots += [int]$a.MemoryDevices } }
-        if ($slots -ge $sticks.Count -and $sticks.Count -gt 0) { Add-Row 'Slots' "$($sticks.Count) of $slots used" }
+        if ($slots -ge $sticks.Count -and $sticks.Count -gt 0) { Add-Row 'Slots' (T '{0} of {1} used' $($sticks.Count) $slots) }
         $n = 0
         foreach ($s in $sticks) {
             $n++
             $speed = if ($s.ConfiguredClockSpeed) { $s.ConfiguredClockSpeed } else { $s.Speed }
             $parts = @((Format-Size ([double]$s.Capacity)), $types[[int]$s.SMBIOSMemoryType], $(if ($speed) { "$speed MT/s" }), (Get-RealText $s.Manufacturer), (Get-RealText $s.PartNumber))
-            Add-Row "Module $n" (($parts | Where-Object { $_ }) -join ' ')
+            Add-Row (T 'Module {0}' $n) (($parts | Where-Object { $_ }) -join ' ')
         }
     }
 
@@ -2400,21 +3829,21 @@ $SpecScanScript = {
         $listed = 0
         try {
             $media = @{ 3 = 'HDD'; 4 = 'SSD'; 5 = 'SCM' }
-            $bus = @{ 3 = 'ATA'; 7 = 'USB'; 8 = 'RAID'; 10 = 'SAS'; 11 = 'SATA'; 12 = 'SD card'; 13 = 'MMC'; 14 = 'Virtual'; 15 = 'Virtual file'; 16 = 'Storage Spaces'; 17 = 'NVMe' }
-            $health = @{ 0 = 'healthy'; 1 = 'WARNING'; 2 = 'UNHEALTHY' }
+            $bus = @{ 3 = 'ATA'; 7 = 'USB'; 8 = 'RAID'; 10 = 'SAS'; 11 = 'SATA'; 12 = (T 'SD card'); 13 = 'MMC'; 14 = (T 'Virtual'); 15 = (T 'Virtual file'); 16 = (T 'Storage Spaces'); 17 = 'NVMe' }
+            $health = @{ 0 = (T 'healthy'); 1 = (T 'WARNING'); 2 = (T 'UNHEALTHY') }
             foreach ($d in (Get-Cim MSFT_PhysicalDisk 'root/Microsoft/Windows/Storage' | Sort-Object { [int]$_.DeviceId })) {
                 $parts = @((Format-Size ([double]$d.Size)), $bus[[int]$d.BusType], $media[[int]$d.MediaType], $health[[int]$d.HealthStatus])
-                Add-Row "Disk $($d.DeviceId)" "$(([string]$d.FriendlyName).Trim())`n$(($parts | Where-Object { $_ }) -join ', ')"
+                Add-Row (T 'Disk {0}' $($d.DeviceId)) "$(([string]$d.FriendlyName).Trim())`n$(($parts | Where-Object { $_ }) -join ', ')"
                 $listed++
             }
         } catch { $listed = 0 }
         if ($listed -eq 0) {
-            foreach ($d in (Get-Cim Win32_DiskDrive | Sort-Object Index)) { Add-Row "Disk $($d.Index)" "$(([string]$d.Model).Trim())`n$(Format-Size ([double]$d.Size))" }
+            foreach ($d in (Get-Cim Win32_DiskDrive | Sort-Object Index)) { Add-Row (T 'Disk {0}' $($d.Index)) "$(([string]$d.Model).Trim())`n$(Format-Size ([double]$d.Size))" }
         }
         foreach ($v in [IO.DriveInfo]::GetDrives()) {
             if (@([IO.DriveType]::Fixed, [IO.DriveType]::Removable) -notcontains $v.DriveType -or -not $v.IsReady -or $v.TotalSize -le 0) { continue }
             $label = if ($v.VolumeLabel) { "$($v.VolumeLabel), " } else { '' }
-            Add-Row "Drive $($v.Name.TrimEnd('\'))" "$(Format-Size $v.AvailableFreeSpace) free of $(Format-Size $v.TotalSize) ($label$($v.DriveFormat))" (100 * ($v.TotalSize - $v.AvailableFreeSpace) / $v.TotalSize)
+            Add-Row (T 'Drive {0}' $($v.Name.TrimEnd('\'))) (T '{0} free of {1} ({2}{3})' $(Format-Size $v.AvailableFreeSpace) $(Format-Size $v.TotalSize) $label $($v.DriveFormat)) (100 * ($v.TotalSize - $v.AvailableFreeSpace) / $v.TotalSize)
         }
     }
 
@@ -2430,9 +3859,9 @@ $SpecScanScript = {
             }
         } | Sort-Object Order)
     } catch { }
-    if ($adapters.Count -eq 0) { Add-Section 'Network' 1 { Add-Row 'Status' 'No network connection found' } }
+    if ($adapters.Count -eq 0) { Add-Section 'Network' 1 { Add-Row 'Status' (T 'No network connection found') } }
     foreach ($a in $adapters) {
-        Add-Section "Network: $($a.Nic.Name)" 1 {
+        Add-Section (T 'Network: {0}' $($a.Nic.Name)) 1 {
             Add-Row 'Adapter' $a.Nic.Description
             # An unknown speed is reported as -1 or as a huge number
             if ($a.Nic.Speed -ge 1e12) { } elseif ($a.Nic.Speed -ge 1e9) { Add-Row 'Link speed' (($a.Nic.Speed / 1e9).ToString('0.#', $inv) + ' Gbps') } elseif ($a.Nic.Speed -ge 1e6) { Add-Row 'Link speed' (($a.Nic.Speed / 1e6).ToString('0', $inv) + ' Mbps') }
@@ -2468,6 +3897,241 @@ function ConvertTo-SpecText {
     }
     return $lines -join "`r`n"
 }
+# ==============================================================================
+# Tweaks.ps1 - the Windows settings on the Utilities page
+#
+# Every tweak can be turned on and off again, and "off" means the Windows default.
+# Per-user keys are used where Windows allows it, so only the tweaks marked Admin need an
+# admin prompt. The library is one script block, because the elevated worker loads the same code.
+#
+# Fields: Id, Section, Name, Note, Admin, Explorer (shows after Explorer restarts) and
+#   Get  returns 'on', 'off', or a sentence that says why it cannot be changed here
+#   On / Off  make the change
+# ==============================================================================
+
+$TweakLibrary = {
+# Tests set this to a key below HKCU, and then nothing outside it is touched
+if (-not (Test-Path Variable:TweakTestRoot)) { $TweakTestRoot = '' }
+
+function Open-TweakKey {
+    # Hive: CU or LM. Returns $null when the key does not exist and -Create is not given.
+    param([string]$Hive, [string]$Path, [switch]$Create, [switch]$Write)
+    $view = if ([Environment]::Is64BitOperatingSystem) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Registry32 }
+    if ($TweakTestRoot) { $Path = "$TweakTestRoot\$Hive\$Path"; $Hive = 'CU' }
+    $hiveId = if ($Hive -eq 'LM') { [Microsoft.Win32.RegistryHive]::LocalMachine } else { [Microsoft.Win32.RegistryHive]::CurrentUser }
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hiveId, $view)
+    try {
+        if ($Create) { return $base.CreateSubKey($Path) }
+        return $base.OpenSubKey($Path, [bool]$Write)
+    }
+    finally { $base.Dispose() }
+}
+function Get-TweakValue {
+    # The value named '' is the default value of the key
+    param([string]$Hive, [string]$Path, [string]$Name)
+    $key = Open-TweakKey $Hive $Path
+    if ($null -eq $key) { return $null }
+    try { return $key.GetValue($Name, $null, 'DoNotExpandEnvironmentNames') } finally { $key.Dispose() }
+}
+function Set-TweakValue {
+    param([string]$Hive, [string]$Path, [string]$Name, $Value)
+    $kind = if ($Value -is [int]) { [Microsoft.Win32.RegistryValueKind]::DWord } else { [Microsoft.Win32.RegistryValueKind]::String }
+    $key = Open-TweakKey $Hive $Path -Create
+    try { $key.SetValue($Name, $Value, $kind) } finally { $key.Dispose() }
+}
+function Remove-TweakValue {
+    param([string]$Hive, [string]$Path, [string]$Name)
+    $key = Open-TweakKey $Hive $Path -Write
+    if ($null -eq $key) { return }
+    try { $key.DeleteValue($Name, $false) } finally { $key.Dispose() }
+}
+function Remove-TweakKey {
+    # Removes one key with everything below it. The parent key must exist.
+    param([string]$Hive, [string]$Path)
+    $cut = $Path.LastIndexOf('\')
+    $parent = Open-TweakKey $Hive $Path.Substring(0, $cut) -Write
+    if ($null -eq $parent) { return }
+    try { $parent.DeleteSubKeyTree($Path.Substring($cut + 1), $false) } finally { $parent.Dispose() }
+}
+function Get-OnOff { param([bool]$On) if ($On) { 'on' } else { 'off' } }
+
+$ClassicMenuKey = 'Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
+$AdvancedKey    = 'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+$BackgroundKey  = 'Software\Classes\Directory\Background\shell'
+$Ps1ShellKey    = 'Software\Classes\Microsoft.PowerShellScript.1\Shell'
+$DesktopIconKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+$SpotlightIcon  = '{2cc5ca98-6485-489a-920e-b3e88a6ccce3}'
+$SpotlightKey   = 'Software\Microsoft\Windows\CurrentVersion\DesktopSpotlight\Settings'
+$IsWindows11    = [Environment]::OSVersion.Version.Build -ge 22000
+$PowerShellExe  = '%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe'.Replace('%SystemRoot%', $env:SystemRoot)
+
+# The folder is read back from the command line as plain text. Pasting it into the command, as
+# most guides do, breaks on names with an apostrophe and could even run part of the name. The
+# text after # is a comment for PowerShell. "%V\." keeps "D:\" from escaping the last quote.
+$OpenPowerShellCommand = "`"$PowerShellExe`" -NoExit -Command `"Set-Location -LiteralPath ([Environment]::GetCommandLineArgs()[-1]) #`" `"%V\.`""
+$OpenCmdCommand = "`"$env:SystemRoot\System32\cmd.exe`" /s /k pushd `"%V`""
+# RemoteSigned: own scripts run, unsigned scripts from the internet stay blocked
+$RunPs1Command = "`"$PowerShellExe`" -NoExit -ExecutionPolicy RemoteSigned -File `"%1`""
+
+$Tweaks = @(
+    @{ Id = 'classic-menu'; Section = 'Explorer'; Name = 'Classic right-click menu'; Admin = $false; Explorer = $true
+       Note = 'Shows the full menu at once, without "Show more options".'
+       Get = { if (-not $IsWindows11) { (T 'Windows 10 already has the classic menu.') } else { Get-OnOff ((Get-TweakValue CU "$ClassicMenuKey\InprocServer32" '') -eq '' -and $null -ne (Get-TweakValue CU "$ClassicMenuKey\InprocServer32" '')) } }
+       On = { Set-TweakValue CU "$ClassicMenuKey\InprocServer32" '' '' }
+       Off = { Remove-TweakKey CU $ClassicMenuKey } }
+    @{ Id = 'file-extensions'; Section = 'Explorer'; Name = 'Show file extensions'; Admin = $false; Explorer = $true
+       Note = 'Shows "invoice.pdf.exe" instead of "invoice.pdf", so a disguised program is easier to spot.'
+       Get = { Get-OnOff ((Get-TweakValue CU $AdvancedKey 'HideFileExt') -eq 0 -and $null -ne (Get-TweakValue CU $AdvancedKey 'HideFileExt')) }
+       On = { Set-TweakValue CU $AdvancedKey 'HideFileExt' 0 }
+       Off = { Set-TweakValue CU $AdvancedKey 'HideFileExt' 1 } }
+    @{ Id = 'hidden-files'; Section = 'Explorer'; Name = 'Show hidden files'; Admin = $false; Explorer = $true
+       Note = 'Protected Windows system files stay hidden.'
+       Get = { Get-OnOff ((Get-TweakValue CU $AdvancedKey 'Hidden') -eq 1) }
+       On = { Set-TweakValue CU $AdvancedKey 'Hidden' 1 }
+       Off = { Set-TweakValue CU $AdvancedKey 'Hidden' 2 } }
+    @{ Id = 'open-this-pc'; Section = 'Explorer'; Name = 'Open Explorer to This PC'; Admin = $false; Explorer = $false
+       Note = 'New Explorer windows start at This PC with your drives, instead of Home or Quick access.'
+       Get = { Get-OnOff ((Get-TweakValue CU $AdvancedKey 'LaunchTo') -eq 1) }
+       On = { Set-TweakValue CU $AdvancedKey 'LaunchTo' 1 }
+       Off = { Remove-TweakValue CU $AdvancedKey 'LaunchTo' } }
+
+    @{ Id = 'powershell-here'; Section = 'Right-click menu'; Name = 'Open PowerShell Here'; Admin = $false; Explorer = $false
+       Note = 'When you right-click an empty spot in a folder or on the desktop. In the new Windows 11 menu it is under "Show more options".'
+       Get = { Get-OnOff ((Get-TweakValue CU "$BackgroundKey\Winsoft.PowerShell\command" '') -eq $OpenPowerShellCommand) }
+       On = {
+           Set-TweakValue CU "$BackgroundKey\Winsoft.PowerShell" '' (T 'Open PowerShell Here')
+           Set-TweakValue CU "$BackgroundKey\Winsoft.PowerShell" 'Icon' "$PowerShellExe,0"
+           Set-TweakValue CU "$BackgroundKey\Winsoft.PowerShell\command" '' $OpenPowerShellCommand
+       }
+       Off = { Remove-TweakKey CU "$BackgroundKey\Winsoft.PowerShell" } }
+    @{ Id = 'cmd-here'; Section = 'Right-click menu'; Name = 'Open CMD Here'; Admin = $false; Explorer = $false
+       Note = 'When you right-click an empty spot in a folder or on the desktop. In the new Windows 11 menu it is under "Show more options".'
+       Get = { Get-OnOff ((Get-TweakValue CU "$BackgroundKey\Winsoft.Cmd\command" '') -eq $OpenCmdCommand) }
+       On = {
+           Set-TweakValue CU "$BackgroundKey\Winsoft.Cmd" '' (T 'Open CMD Here')
+           Set-TweakValue CU "$BackgroundKey\Winsoft.Cmd" 'Icon' "$env:SystemRoot\System32\cmd.exe,0"
+           Set-TweakValue CU "$BackgroundKey\Winsoft.Cmd\command" '' $OpenCmdCommand
+       }
+       Off = { Remove-TweakKey CU "$BackgroundKey\Winsoft.Cmd" } }
+    @{ Id = 'new-txt'; Section = 'Right-click menu'; Name = 'New > Text Document'; Admin = $false; Explorer = $true
+       Note = 'Brings the entry back when it is missing.'
+       Get = {
+           if ($null -ne (Get-TweakValue LM 'Software\Classes\.txt\ShellNew' 'NullFile') -or $null -ne (Get-TweakValue LM 'Software\Classes\.txt\ShellNew' 'ItemName')) { (T 'Windows already has this entry.') }
+           else { Get-OnOff ($null -ne (Get-TweakValue CU 'Software\Classes\.txt\ShellNew' 'NullFile')) }
+       }
+       On = { Set-TweakValue CU 'Software\Classes\.txt\ShellNew' 'NullFile' '' }
+       Off = { Remove-TweakKey CU 'Software\Classes\.txt\ShellNew' } }
+    @{ Id = 'new-ps1'; Section = 'Right-click menu'; Name = 'New > PowerShell Script'; Admin = $false; Explorer = $true
+       Note = 'Makes an empty .ps1 file. Windows shows it under its own name for the file type.'
+       Get = { Get-OnOff ($null -ne (Get-TweakValue CU 'Software\Classes\.ps1\ShellNew' 'NullFile')) }
+       On = { Set-TweakValue CU 'Software\Classes\.ps1\ShellNew' 'NullFile' '' }
+       Off = { Remove-TweakKey CU 'Software\Classes\.ps1\ShellNew' } }
+    @{ Id = 'run-ps1'; Section = 'Right-click menu'; Name = 'Double-click runs .ps1 files'; Admin = $false; Explorer = $true
+       Note = 'Careful: Windows opens scripts in an editor on purpose, so a script cannot run by accident. Unsigned scripts from the internet stay blocked.'
+       Get = {
+           $choice = Get-TweakValue CU 'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.ps1\UserChoice' 'ProgId'
+           $isOn = (Get-TweakValue CU $Ps1ShellKey '') -eq 'Winsoft.Run'
+           if ($choice -and $choice -ne 'Microsoft.PowerShellScript.1' -and -not $isOn) { (T 'You chose a default app for .ps1 files, and Windows lets only you change that (Settings > Apps > Default apps).') }
+           else { Get-OnOff $isOn }
+       }
+       On = {
+           $before = Get-TweakValue CU $Ps1ShellKey ''
+           if ($before -and $before -ne 'Winsoft.Run') { Set-TweakValue CU $Ps1ShellKey 'Winsoft.Previous' $before }
+           Set-TweakValue CU "$Ps1ShellKey\Winsoft.Run" '' (T 'Run and keep the window open')
+           Set-TweakValue CU "$Ps1ShellKey\Winsoft.Run" 'Icon' "$PowerShellExe,0"
+           Set-TweakValue CU "$Ps1ShellKey\Winsoft.Run\command" '' $RunPs1Command
+           Set-TweakValue CU $Ps1ShellKey '' 'Winsoft.Run'
+       }
+       Off = {
+           $before = Get-TweakValue CU $Ps1ShellKey 'Winsoft.Previous'
+           if ($before) { Set-TweakValue CU $Ps1ShellKey '' $before } else { Remove-TweakValue CU $Ps1ShellKey '' }
+           Remove-TweakValue CU $Ps1ShellKey 'Winsoft.Previous'
+           Remove-TweakKey CU "$Ps1ShellKey\Winsoft.Run"
+       } }
+
+    @{ Id = 'long-paths'; Section = 'System'; Name = 'Long paths'; Admin = $true; Explorer = $false
+       Note = 'Lets programs that support it use paths over 260 characters, for example Git, Python and Node.js. Restart those programs afterwards.'
+       Get = { Get-OnOff ((Get-TweakValue LM 'SYSTEM\CurrentControlSet\Control\FileSystem' 'LongPathsEnabled') -eq 1) }
+       On = { Set-TweakValue LM 'SYSTEM\CurrentControlSet\Control\FileSystem' 'LongPathsEnabled' 1 }
+       Off = { Set-TweakValue LM 'SYSTEM\CurrentControlSet\Control\FileSystem' 'LongPathsEnabled' 0 } }
+
+    @{ Id = 'no-spotlight'; Section = 'Desktop and taskbar'; Name = 'Turn off Spotlight on the desktop'; Admin = $false; Explorer = $true
+       Note = 'Removes the "Learn about this picture" icon. If Spotlight is your wallpaper now, the Windows picture takes its place. To use Spotlight again, also choose it in Settings > Personalization > Background.'
+       Get = {
+           if (-not $IsWindows11) { (T 'Only Windows 11 has Spotlight on the desktop.') }
+           else { Get-OnOff ((Get-TweakValue CU $DesktopIconKey $SpotlightIcon) -eq 1 -and (Get-TweakValue CU $SpotlightKey 'EnabledState') -ne 1) }
+       }
+       On = {
+           # BackgroundType 3 = Spotlight is the wallpaper right now. Any other wallpaper is left alone.
+           $isWallpaper = (Get-TweakValue CU 'Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers' 'BackgroundType') -eq 3 -or (Get-TweakValue CU $SpotlightKey 'EnabledState') -eq 1
+           Set-TweakValue CU $SpotlightKey 'EnabledState' 0
+           Set-TweakValue CU $DesktopIconKey $SpotlightIcon 1
+           if ($isWallpaper -and -not $TweakTestRoot) { Set-DefaultWallpaper }
+       }
+       Off = { Remove-TweakValue CU $DesktopIconKey $SpotlightIcon } }
+    @{ Id = 'no-widgets'; Section = 'Desktop and taskbar'; Name = 'Turn off Widgets and News and interests'; Admin = $true; Explorer = $true
+       Note = 'For every user of this PC. Uses the Windows policy, which Microsoft does not list for Home editions, so it may do nothing there.'
+       Get = { Get-OnOff ($(if ($IsWindows11) { Get-TweakValue LM 'SOFTWARE\Policies\Microsoft\Dsh' 'AllowNewsAndInterests' } else { Get-TweakValue LM 'SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' 'EnableFeeds' }) -eq 0) }
+       On = {
+           if ($IsWindows11) { Set-TweakValue LM 'SOFTWARE\Policies\Microsoft\Dsh' 'AllowNewsAndInterests' 0 }
+           else { Set-TweakValue LM 'SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' 'EnableFeeds' 0 }
+       }
+       Off = {
+           Remove-TweakValue LM 'SOFTWARE\Policies\Microsoft\Dsh' 'AllowNewsAndInterests'
+           Remove-TweakValue LM 'SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' 'EnableFeeds'
+       } }
+)
+
+function Set-DefaultWallpaper {
+    $picture = Join-Path $env:SystemRoot 'Web\Wallpaper\Windows\img0.jpg'
+    if (-not (Test-Path -LiteralPath $picture)) { return }
+    if (-not ('WinsoftWallpaper.Native' -as [type])) {
+        Add-Type -Namespace WinsoftWallpaper -Name Native -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int SystemParametersInfoW(int action, int param, string value, int flags);'
+    }
+    # 20 = SPI_SETDESKWALLPAPER, 3 = save it and tell running programs
+    [void][WinsoftWallpaper.Native]::SystemParametersInfoW(20, 0, $picture, 3)
+}
+
+function Get-TweakState {
+    # 'on', 'off' or a reason. A value that cannot be read must not stop the page.
+    param([hashtable]$Tweak)
+    try { return [string](& $Tweak.Get) } catch { return (T 'Could not be read: {0}' $($_.Exception.Message)) }
+}
+
+function Invoke-TweakChanges {
+    <#
+    .SYNOPSIS
+    Turn tweaks on or off and check that each change arrived.
+
+    .PARAMETER Changes
+    Objects with Id and On. Unknown Ids are ignored.
+
+    .OUTPUTS
+    One text per change that failed; nothing when all is well.
+    #>
+    param([object[]]$Changes)
+    foreach ($change in $Changes) {
+        $tweak = $Tweaks | Where-Object { $_.Id -eq $change.Id } | Select-Object -First 1
+        if (-not $tweak) { continue }
+        try {
+            if ($change.On) { & $tweak.On } else { & $tweak.Off }
+            $want = Get-OnOff ([bool]$change.On)
+            if ((Get-TweakState $tweak) -ne $want) { (T '{0}: Windows did not keep the change' $(T $tweak.Name)) }
+        }
+        catch { "$(T $tweak.Name): $($_.Exception.Message)" }
+    }
+}
+}
+
+# Runs elevated for the tweaks marked Admin. The changes come from a JSON file with Ids only.
+$TweakWorkerCode = @'
+$ErrorActionPreference = 'Stop'
+$job = Get-Content -LiteralPath $JobPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$adminIds = @($Tweaks | Where-Object { $_.Admin } | ForEach-Object { $_.Id })
+$problems = @(Invoke-TweakChanges -Changes @($job.Changes | Where-Object { $adminIds -contains $_.Id }))
+[IO.File]::WriteAllText($job.ResultPath, (ConvertTo-Json -InputObject @{ Problems = $problems }), (New-Object System.Text.UTF8Encoding $false))
+'@
+$TweakWorkerCode = "param([string]`$JobPath)`r`n" + $TweakLibrary.ToString() + "`r`n" + $TweakWorkerCode
 # ==============================================================================
 # BUILT-IN CATALOG
 # ==============================================================================
@@ -5880,7 +7544,7 @@ function Get-SelectedCatalog {
     if ([string]::IsNullOrWhiteSpace($CatalogPath)) { return Read-AppCatalog -Json $EmbeddedCatalogJson }
     return Read-AppCatalog -Path $CatalogPath
 }
-$CatalogLabel = if ([string]::IsNullOrWhiteSpace($CatalogPath)) { "built in (v$ScriptVersion)" } else { $CatalogPath }
+$CatalogLabel = if ([string]::IsNullOrWhiteSpace($CatalogPath)) { (T 'built in (v{0})' $ScriptVersion) } else { $CatalogPath }
 
 # ==============================================================================
 # CONSOLE MODE: -ValidateCatalog
@@ -5888,11 +7552,11 @@ $CatalogLabel = if ([string]::IsNullOrWhiteSpace($CatalogPath)) { "built in (v$S
 if ($ValidateCatalog) {
     $catalog = Get-SelectedCatalog
     $issues = New-Object System.Collections.Generic.List[string]
-    foreach ($p in $catalog.Problems) { $issues.Add("catalog: $p") }
+    foreach ($p in $catalog.Problems) { $issues.Add((T 'catalog: {0}' $p)) }
 
     $wingetPath = Get-WingetPath
     if (-not $wingetPath) {
-        Write-Host "winget is not installed, so package IDs cannot be checked." -ForegroundColor Red
+        Write-Host (T 'winget is not installed, so package IDs cannot be checked.') -ForegroundColor Red
         $global:LASTEXITCODE = 1
         return
     }
@@ -5908,16 +7572,16 @@ if ($ValidateCatalog) {
         $code = $LASTEXITCODE
         if ($code -eq 0) { Write-Host "  ok" -ForegroundColor Green }
         else {
-            Write-Host ("  NOT FOUND (exit 0x{0:X8})" -f $code) -ForegroundColor Red
-            $issues.Add(("{0} ({1}): winget show failed with 0x{2:X8}" -f $app.Id, $app.Source, $code))
+            Write-Host (("  " + (T 'NOT FOUND (exit 0x{0:X8})')) -f $code) -ForegroundColor Red
+            $issues.Add(((T '{0} ({1}): winget show failed with 0x{2:X8}') -f $app.Id, $app.Source, $code))
         }
     }
-    Write-Host "pip, choco and scoop entries are not checked." -ForegroundColor Gray
+    Write-Host (T 'pip, choco and scoop entries are not checked.') -ForegroundColor Gray
 
     Write-Host ""
-    if ($issues.Count -eq 0) { Write-Host "Catalog OK ($CatalogLabel): $($catalog.Apps.Count) apps." -ForegroundColor Green }
+    if ($issues.Count -eq 0) { Write-Host (T 'Catalog OK ({0}): {1} apps.' $CatalogLabel $($catalog.Apps.Count)) -ForegroundColor Green }
     else {
-        Write-Host "$($issues.Count) problem(s):" -ForegroundColor Red
+        Write-Host (T '{0} problem(s):' $($issues.Count)) -ForegroundColor Red
         $issues | ForEach-Object { Write-Host "  - $_" }
     }
     # No "exit" here: under irm | iex it would close the PowerShell window
@@ -5948,14 +7612,25 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 # The class name carries the version: a PowerShell session cannot reload a changed type.
 # ==============================================================================
 
-if (-not ('BatchInstallerV22.AppItem' -as [type])) {
+if (-not ('BatchInstallerV23.AppItem' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 
-namespace BatchInstallerV22
+namespace BatchInstallerV23
 {
+    // Texts for the few strings that C# builds itself. Set from $TextTable; English when empty.
+    public static class Lang
+    {
+        public static Dictionary<string, string> Texts;
+        public static string T(string text)
+        {
+            string found;
+            return Texts != null && Texts.TryGetValue(text, out found) ? found : text;
+        }
+    }
+
     // Header state of one group in the app list. There is one object per group name, and
     // every AppItem of that group points to it, so the header can bind to Items[0].GroupState
     // and the open/closed state survives the view refresh that rebuilds the group headers.
@@ -5997,7 +7672,7 @@ namespace BatchInstallerV22
 
         private int _tickedCount;
         public int TickedCount { get { return _tickedCount; } }
-        public string TickedText { get { return _tickedCount > 0 ? _tickedCount + " ticked" : ""; } }
+        public string TickedText { get { return _tickedCount > 0 ? string.Format(Lang.T("{0} ticked"), _tickedCount) : ""; } }
 
         // Bound two-way to the header box. A click stores the toggled value here, then
         // SetCounts puts back the real state (true = all shown ticked, null = some).
@@ -6082,8 +7757,10 @@ namespace BatchInstallerV22
         public string InstallStatus
         {
             get { return _installStatus; }
-            set { if (_installStatus != value) { _installStatus = value; Raise("InstallStatus"); Raise("StatusBackground"); } }
+            set { if (_installStatus != value) { _installStatus = value; Raise("InstallStatus"); Raise("StatusText"); Raise("StatusBackground"); } }
         }
+        // InstallStatus is always English, because the code compares it; this one is for the screen
+        public string StatusText { get { return Lang.T(_installStatus); } }
 
         // Pill colour behind the status text
         public string StatusBackground
@@ -6132,7 +7809,7 @@ function Get-AutoGroup {
         "steam|epic|gog|battle|ubisoft|minecraft|game|retroarch|ppsspp|eadesktop" { return "Gaming & Emulation" }
         "vcredist|dotnet|runtime|redist|java|xna|vclibs" { return "Runtimes & Libraries" }
     }
-    return "Imported / Uncategorized"
+    return (T 'Imported / Uncategorized')
 }
 
 function New-AppViewModel {
@@ -6175,15 +7852,15 @@ function New-AppViewModel {
     }
     if ([string]::IsNullOrWhiteSpace($Name)) { $Name = $Id }
 
-    $item = New-Object BatchInstallerV22.AppItem
+    $item = New-Object BatchInstallerV23.AppItem
     $item.Id         = $Id
     $item.Name       = $Name
     $item.Manager    = $Manager.ToLowerInvariant()
     $item.Source     = $Source.ToLowerInvariant()
-    $item.Group      = $Group
+    $item.Group      = T $Group
     $item.Tags       = [string[]]$Tags
     $item.IsPaid     = $IsPaid
-    $item.Note       = $(if ([string]::IsNullOrWhiteSpace($Note)) { $null } else { $Note })
+    $item.Note       = $(if ([string]::IsNullOrWhiteSpace($Note)) { $null } else { T $Note })
     $item.PinVersion = $PinVersion
     $item.IsSelected = $IsSelected
     return $item
@@ -6200,12 +7877,14 @@ function Show-Message {
 }
 
 
+[BatchInstallerV23.Lang]::Texts = $TextTable
+
 # --- Load the catalog ---------------------------------------------------------
 try {
     $Catalog = Get-SelectedCatalog
 }
 catch {
-    Show-Message -Text "Could not load the app catalog:`n$($_.Exception.Message)`n`nCatalog: $CatalogLabel" -Title "Catalog Error" -Icon Error | Out-Null
+    Show-Message -Text (T 'Could not load the app catalog:\n{0}\n\nCatalog: {1}' $($_.Exception.Message) $CatalogLabel) -Title (T 'Catalog Error') -Icon Error | Out-Null
     return
 }
 $PresetProfiles = $Catalog.Presets
@@ -6214,7 +7893,7 @@ $CatalogLookup = @{}
 foreach ($entry in $Catalog.Apps) { $CatalogLookup[$entry.Id.ToLowerInvariant()] = $entry }
 
 # --- Rows ---------------------------------------------------------------------
-$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV22.AppItem]'
+$Apps = New-Object 'System.Collections.ObjectModel.ObservableCollection[BatchInstallerV23.AppItem]'
 foreach ($entry in $Catalog.Apps) {
     $Apps.Add((New-AppViewModel -Id $entry.Id -Name $entry.Name -Manager $entry.Manager -Source $entry.Source `
         -Group $entry.Group -Tags $entry.Tags -IsPaid $entry.IsPaid -Note $entry.Note -PinVersion $entry.PinVersion -Lookup $CatalogLookup))
@@ -6495,6 +8174,7 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                     <RadioButton x:Name="NavApps"     Style="{StaticResource Nav}" Content="Install apps" IsChecked="True"/>
                     <RadioButton x:Name="NavClean"    Style="{StaticResource Nav}" Content="Free up space"/>
                     <RadioButton x:Name="NavSpecs"    Style="{StaticResource Nav}" Content="This PC"/>
+                    <RadioButton x:Name="NavTweaks"   Style="{StaticResource Nav}" Content="Utilities"/>
                     <RadioButton x:Name="NavPolicy"   Style="{StaticResource Nav}" Content="Group Policy"/>
                     <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" Content="Settings"/>
                     <RadioButton x:Name="NavAbout"    Style="{StaticResource Nav}" Content="About"/>
@@ -6705,7 +8385,7 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                                     <Border Background="{Binding StatusBackground}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
                                             <Ellipse Width="7" Height="7" Fill="{Binding StatusColor}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBlock Text="{Binding InstallStatus}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold"/>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
@@ -6815,7 +8495,7 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <Border Background="{Binding LevelBackground}" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Level}" Foreground="{Binding LevelColor}" FontSize="12" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding LevelText}" Foreground="{Binding LevelColor}" FontSize="12" FontWeight="SemiBold"/>
                                             </Border>
                                             <Grid Grid.Column="1" Margin="8,0,4,0">
                                                 <TextBlock Text="{Binding Note}" FontSize="11.5" Foreground="#6B7280" TextWrapping="Wrap" MaxHeight="34"
@@ -6944,6 +8624,13 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                 <TextBlock Text="Changes are saved right away." Style="{StaticResource PageHint}" Margin="0,3,0,12"/>
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
+                        <TextBlock Text="Language" Style="{StaticResource CardTitle}"/>
+                        <ComboBox x:Name="CmbLanguage" Width="200" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+                        <TextBlock Text="Winsoft opens its window again in the new language. Your ticked apps stay ticked." Style="{StaticResource PageHint}" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
                         <TextBlock Text="How to delete" Style="{StaticResource CardTitle}"/>
                         <RadioButton x:Name="RadSmart" GroupName="DeleteMode" Tag="smart" Margin="0,10,0,0">
                             <StackPanel>
@@ -7056,6 +8743,8 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                         <TextBlock Text="Cleans package caches, project folders, Docker, WSL disks, and editor and AI caches." Style="{StaticResource PageHint}"/>
                         <TextBlock Text="This PC" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
                         <TextBlock Text="Shows the specs of this PC. They stay on this PC." Style="{StaticResource PageHint}"/>
+                        <TextBlock Text="Utilities" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
+                        <TextBlock Text="Turns Windows settings on and off: Explorer, right-click menu, long paths, Spotlight and Widgets." Style="{StaticResource PageHint}"/>
                         <TextBlock Text="Group Policy" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
                         <TextBlock Text="Backs up and restores Local Group Policy with Microsoft's LGPO.exe." Style="{StaticResource PageHint}"/>
                     </StackPanel>
@@ -7068,9 +8757,42 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                 </Border>
             </StackPanel>
         </ScrollViewer>
+
+        <!-- ================= Page 7: Utilities ================= -->
+        <Grid x:Name="PageTweaks" Grid.Column="1" Margin="18,16,0,14" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel Margin="0,0,18,12">
+                <TextBlock Text="Utilities" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="A tick shows what is on now. Change the ticks, then press Apply. Unticking brings back the Windows default." Style="{StaticResource PageHint}"/>
+            </StackPanel>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <!-- The cards are created from the list in 49-Tweaks.ps1 -->
+                <StackPanel x:Name="PanelTweaks" Margin="0,0,18,0" MaxWidth="820" HorizontalAlignment="Left"/>
+            </ScrollViewer>
+            <Grid Grid.Row="2" Margin="0,12,18,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="BtnRestartExplorer" Style="{StaticResource Btn}" Content="Restart Explorer" VerticalAlignment="Center"
+                        ToolTip="Closes open folder windows and reloads the taskbar, so changes to Explorer show up"/>
+                <TextBlock x:Name="TxtTweakStatus" Grid.Column="1" FontSize="12.5" Foreground="#4B5563" VerticalAlignment="Center" Margin="16,0" TextWrapping="Wrap"/>
+                <Button x:Name="BtnTweakApply" Grid.Column="2" Style="{StaticResource BtnPrimary}" Content="Apply" Height="38" Padding="22,0" FontSize="14" IsEnabled="False"/>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>
 "@
+
+# Translate the window before it is loaded. Bindings and texts without a translation stay.
+foreach ($attribute in @($XAML.SelectNodes('//@Text | //@Content | //@ToolTip | //@Header'))) {
+    if (-not $attribute.Value.StartsWith('{')) { $attribute.Value = T $attribute.Value }
+}
 
 $Reader = (New-Object System.Xml.XmlNodeReader $XAML)
 $Window = [Windows.Markup.XamlReader]::Load($Reader)
@@ -7090,10 +8812,10 @@ if ($IsElevated) {
     # Child windows inherit elevation anyway, so show that honestly
     $ChkRunAsAdmin.IsChecked = $true
     $ChkRunAsAdmin.IsEnabled = $false
-    $ChkRunAsAdmin.ToolTip = "This window already runs as administrator, so installs will too."
+    $ChkRunAsAdmin.ToolTip = (T 'This window already runs as administrator, so installs will too.')
 }
 
-$CmbStatus.ItemsSource = @("All statuses", "Not Installed", "Installed", "Unknown")
+$CmbStatus.ItemsSource = @((T 'All statuses'), (T 'Not Installed'), (T 'Installed'), (T 'Unknown'))
 $CmbStatus.SelectedIndex = 0
 
 # ==============================================================================
@@ -7104,18 +8826,18 @@ function Refresh-FilterDropdowns {
     $prevTag    = $CmbTag.SelectedItem
     $prevSource = $CmbSource.SelectedItem
 
-    $groups  = @("All groups") + @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique | Sort-Object)
-    $tags    = @("All tags") + @($Apps | ForEach-Object { $_.Tags } | Select-Object -Unique | Sort-Object)
-    $sources = @("All sources") + @($Apps | ForEach-Object { $_.ManagerLabel } | Select-Object -Unique | Sort-Object)
+    $groups  = @((T 'All groups')) + @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique | Sort-Object)
+    $tags    = @((T 'All tags')) + @($Apps | ForEach-Object { $_.Tags } | Select-Object -Unique | Sort-Object)
+    $sources = @((T 'All sources')) + @($Apps | ForEach-Object { $_.ManagerLabel } | Select-Object -Unique | Sort-Object)
 
     $CmbGroup.ItemsSource = $groups
-    $CmbGroup.SelectedItem = if ($groups -contains $prevGroup) { $prevGroup } else { "All groups" }
+    $CmbGroup.SelectedItem = if ($groups -contains $prevGroup) { $prevGroup } else { $groups[0] }
 
     $CmbTag.ItemsSource = $tags
-    $CmbTag.SelectedItem = if ($tags -contains $prevTag) { $prevTag } else { "All tags" }
+    $CmbTag.SelectedItem = if ($tags -contains $prevTag) { $prevTag } else { $tags[0] }
 
     $CmbSource.ItemsSource = $sources
-    $CmbSource.SelectedItem = if ($sources -contains $prevSource) { $prevSource } else { "All sources" }
+    $CmbSource.SelectedItem = if ($sources -contains $prevSource) { $prevSource } else { $sources[0] }
 }
 
 function Set-AppSort {
@@ -7148,7 +8870,7 @@ function Set-AppSort {
 $CollectionView = [System.Windows.Data.CollectionViewSource]::GetDefaultView($Apps)
 $CollectionView.GroupDescriptions.Add((New-Object System.Windows.Data.PropertyGroupDescription 'Group'))
 Set-AppSort
-[BatchInstallerV22.AppGroup]::SetAllExpanded($true)
+[BatchInstallerV23.AppGroup]::SetAllExpanded($true)
 $GridApps.ItemsSource = $CollectionView
 
 # Shared state for event handlers (no $Script: scope, which is the global scope under iex).
@@ -7161,6 +8883,7 @@ $State = @{
     SetupName       = $null
     SetupProcess    = $null
     SetupFile       = $null
+    Reopen          = $false
 }
 
 function Update-Status {
@@ -7169,8 +8892,8 @@ function Update-Status {
     $ticked         = @($Apps | Where-Object { $_.IsSelected })
     $installedCount = @($Apps | Where-Object { $_.InstallStatus -eq "Installed" }).Count
 
-    $TxtStatus.Text = "Showing $($visible.Count) of $($Apps.Count) apps  |  $installedCount installed  |  $($ticked.Count) ticked"
-    $BtnInstall.Content = if ($ticked.Count -eq 1) { "Install 1 app" } else { "Install $($ticked.Count) apps" }
+    $TxtStatus.Text = (T 'Showing {0} of {1} apps  |  {2} installed  |  {3} ticked' $($visible.Count) $($Apps.Count) $installedCount $($ticked.Count))
+    $BtnInstall.Content = if ($ticked.Count -eq 1) { (T 'Install 1 app') } else { (T 'Install {0} apps' $($ticked.Count)) }
     $BtnInstall.IsEnabled = ($ticked.Count -gt 0)
     $BtnExport.IsEnabled  = ($ticked.Count -gt 0)
     $PanelEmpty.Visibility = if ($visible.Count -eq 0) { 'Visible' } else { 'Collapsed' }
@@ -7180,11 +8903,11 @@ function Update-Status {
     $scoopCount = @($ticked | Where-Object { $_.ManagerLabel -eq 'Scoop' }).Count
     $paidCount  = @($ticked | Where-Object { $_.IsPaid }).Count
     $hintParts = New-Object System.Collections.Generic.List[string]
-    if ($chocoCount -gt 0) { $hintParts.Add("$chocoCount Chocolatey app(s) need one admin prompt") }
-    if ($scoopCount -gt 0) { $hintParts.Add("$scoopCount Scoop app(s) install for $env:USERNAME") }
-    if ($paidCount -gt 0)  { $hintParts.Add("$paidCount app(s) need a license") }
+    if ($chocoCount -gt 0) { $hintParts.Add((T '{0} Chocolatey app(s) need one admin prompt' $chocoCount)) }
+    if ($scoopCount -gt 0) { $hintParts.Add((T '{0} Scoop app(s) install for {1}' $scoopCount $env:USERNAME)) }
+    if ($paidCount -gt 0)  { $hintParts.Add((T '{0} app(s) need a license' $paidCount)) }
     $TxtSelectionHint.Text = if ($hintParts.Count -gt 0) { ($hintParts -join '  |  ') }
-                             else { "Tip: double-click a row or press Space to tick it. Ctrl+F jumps to search." }
+                             else { (T 'Tip: double-click a row or press Space to tick it. Ctrl+F jumps to search.') }
 
     # Group headers: how many of the shown apps are ticked, and the state of their tick box
     foreach ($viewGroup in @($CollectionView.Groups)) {
@@ -7209,7 +8932,7 @@ function Confirm-PaidApps {
     $paid = @($SelectedApps | Where-Object { $_.IsPaid })
     if ($paid.Count -eq 0) { return $true }
     $names = ($paid | ForEach-Object { "- $($_.Name)" }) -join "`n"
-    $answer = Show-Message -Text "These apps need a license (paid or trial software):`n`n$names`n`nMake sure this PC is covered before you $Action. Continue?" -Title "License Check" -Buttons YesNo -Icon Warning
+    $answer = Show-Message -Text (T 'These apps need a license (paid or trial software):\n\n{0}\n\nMake sure this PC is covered before you {1}. Continue?' $names $Action) -Title (T 'License Check') -Buttons YesNo -Icon Warning
     return ($answer -eq [System.Windows.MessageBoxResult]::Yes)
 }
 
@@ -7219,17 +8942,17 @@ function Set-ManagerChip {
     $conv = New-Object System.Windows.Media.BrushConverter
     if ($Busy) {
         $Dot.Fill = $conv.ConvertFromString('#F59E0B')
-        $StateText.Text = 'Installing...'
+        $StateText.Text = (T 'Installing...')
         $SetupButton.Visibility = 'Collapsed'
     }
     elseif ($Ready) {
         $Dot.Fill = $conv.ConvertFromString('#16A34A')
-        $StateText.Text = if ($Version) { "Ready ($Version)" } else { 'Ready' }
+        $StateText.Text = if ($Version) { (T 'Ready ({0})' $Version) } else { (T 'Ready') }
         $SetupButton.Visibility = 'Collapsed'
     }
     else {
         $Dot.Fill = $conv.ConvertFromString('#9CA3AF')
-        $StateText.Text = 'Not installed'
+        $StateText.Text = (T 'Not installed')
         $SetupButton.Visibility = 'Visible'
         $SetupButton.IsEnabled = ($null -eq $State.SetupProcess)
     }
@@ -7270,36 +8993,37 @@ function Start-ManagerSetup {
     param([ValidateSet('winget', 'choco', 'scoop')][string]$Which)
 
     if ($State.SetupProcess) {
-        Show-Message -Text "Another package manager is being installed. Please wait until that window closes." -Title "Setup In Progress" | Out-Null
+        Show-Message -Text (T 'Another package manager is being installed. Please wait until that window closes.') -Title (T 'Setup In Progress') | Out-Null
         return
     }
 
     switch ($Which) {
         'winget' {
-            $question = "Install winget (App Installer) for ${env:USERNAME}?`n`nA PowerShell window downloads it from Microsoft and installs it."
+            $question = (T 'Install winget (App Installer) for {0}?\n\nA PowerShell window downloads it from Microsoft and installs it.' ${env:USERNAME})
             $code = "$BootstrapWingetCode`r`n`$ok = Ensure-WingetInstalled"
             $elevate = $false
         }
         'choco' {
-            $question = "Install Chocolatey on this PC?`n`nA new administrator PowerShell window runs Chocolatey's official installer from community.chocolatey.org. Windows asks for admin rights first."
+            $question = (T 'Install Chocolatey on this PC?\n\nA new administrator PowerShell window runs Chocolatey''s official installer from community.chocolatey.org. Windows asks for admin rights first.')
             $code = "$BootstrapChocoCode`r`n`$ok = Ensure-ChocoInstalled"
             $elevate = -not $IsElevated
         }
         'scoop' {
-            $question = "Install Scoop for ${env:USERNAME}?`n`nA PowerShell window runs Scoop's official installer from get.scoop.sh. If this user's PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires."
+            $question = (T 'Install Scoop for {0}?\n\nA PowerShell window runs Scoop''s official installer from get.scoop.sh. If this user''s PowerShell execution policy blocks scripts, it is set to RemoteSigned for this user only, as Scoop requires.' ${env:USERNAME})
             if ($IsElevated) {
-                $question += "`n`nThis window runs as administrator, so Scoop is installed with -RunAsAdmin into the profile of the account that approved it. Scoop recommends a normal (not elevated) window instead."
+                $question += ("`n`n" + (T 'This window runs as administrator, so Scoop is installed with -RunAsAdmin into the profile of the account that approved it. Scoop recommends a normal (not elevated) window instead.'))
             }
             $code = "$BootstrapScoopCode`r`n`$ok = Ensure-ScoopInstalled"
             $elevate = $false
         }
     }
-    $answer = Show-Message -Text $question -Title "Install package manager" -Buttons YesNo -Icon Question
+    $answer = Show-Message -Text $question -Title (T 'Install package manager') -Buttons YesNo -Icon Question
     if ($answer -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
     # Close by itself when it worked; stay open on errors so they can be read
-    $code += "`r`nif (`$ok) { Write-Host 'Done. This window closes in 5 seconds.' -ForegroundColor Green; Start-Sleep -Seconds 5 }"
-    $code += "`r`nelse { Read-Host 'Setup did not finish. Press Enter to close this window' }"
+    $code += "`r`nif (`$ok) { Write-Host (T 'Done. This window closes in 5 seconds.') -ForegroundColor Green; Start-Sleep -Seconds 5 }"
+    $code += "`r`nelse { Read-Host (T 'Setup did not finish. Press Enter to close this window') }"
+    $code = (Get-TextCode $code) + $code
     $setupFile = Join-Path $env:TEMP ("BatchInstaller_setup_{0}_{1}.ps1" -f $Which, [guid]::NewGuid().ToString('N'))
     Set-Content -LiteralPath $setupFile -Value $code -Encoding UTF8
 
@@ -7310,7 +9034,7 @@ function Start-ManagerSetup {
     }
     catch {
         Remove-Item -LiteralPath $setupFile -Force -ErrorAction SilentlyContinue
-        Show-Message -Text "The setup window did not start:`n$($_.Exception.Message)" -Title "Setup Not Started" -Icon Warning | Out-Null
+        Show-Message -Text (T 'The setup window did not start:\n{0}' $($_.Exception.Message)) -Title (T 'Setup Not Started') -Icon Warning | Out-Null
         return
     }
 
@@ -7344,7 +9068,7 @@ function Start-InstalledAppsScan {
     if ($State.ScanRunspace -and -not $State.ScanAsyncResult.IsCompleted) { return }
 
     $BtnRefreshInstalled.IsEnabled = $false
-    $BtnRefreshInstalled.Content = "Checking..."
+    $BtnRefreshInstalled.Content = (T 'Checking...')
     foreach ($app in $Apps) {
         $app.InstallStatus = "Checking..."
         $app.StatusColor   = "#6B7280"
@@ -7379,7 +9103,7 @@ function Start-InstalledAppsScan {
         }
 
         $BtnRefreshInstalled.IsEnabled = $true
-        $BtnRefreshInstalled.Content = "Refresh status"
+        $BtnRefreshInstalled.Content = (T 'Refresh status')
         $CollectionView.Refresh()   # the status filter depends on the new values
         Update-Status
         Update-ManagerChips
@@ -7396,7 +9120,7 @@ function Invoke-PresetSelection {
 
     $skipInstalled = [bool]$ChkSkipInstalledPreset.IsChecked
     if ($skipInstalled -and @($Apps | Where-Object { $_.InstallStatus -eq "Checking..." }).Count -gt 0) {
-        Show-Message -Text "Still checking which apps are installed. Please try the preset again when the check finishes." -Title "Check In Progress" | Out-Null
+        Show-Message -Text (T 'Still checking which apps are installed. Please try the preset again when the check finishes.') -Title (T 'Check In Progress') | Out-Null
         return
     }
 
@@ -7422,7 +9146,7 @@ function Invoke-PresetSelection {
     Update-Status
 
     if ($matchedCount -eq 0 -and $skippedCount -gt 0) {
-        Show-Message -Text "All $skippedCount application(s) in the '$($preset.Label)' preset are already installed on this PC." -Title "Preset Already Installed" | Out-Null
+        Show-Message -Text (T 'All {0} application(s) in the ''{1}'' preset are already installed on this PC.' $skippedCount $(T $preset.Label)) -Title (T 'Preset Already Installed') | Out-Null
     }
 }
 
@@ -7430,9 +9154,9 @@ $chipStyle = $Window.FindResource('BtnChip')
 foreach ($preset in $PresetProfiles.Values) {
     $btn = New-Object System.Windows.Controls.Button
     $btn.Style   = $chipStyle
-    $btn.Content = "$($preset.Label)  ($($preset.Ids.Count))"
+    $btn.Content = "$(T $preset.Label)  ($($preset.Ids.Count))"
     $btn.Tag     = $preset.Key
-    $btn.ToolTip = "Tick the $($preset.Ids.Count) app(s) in this preset (replaces your current ticks)"
+    $btn.ToolTip = (T 'Tick the {0} app(s) in this preset (replaces your current ticks)' $($preset.Ids.Count))
     # $this is the clicked button, so no loop variable is captured
     $btn.Add_Click({ Invoke-PresetSelection -PresetKey ([string]$this.Tag) })
     [void]$PresetPanel.Children.Add($btn)
@@ -7448,10 +9172,10 @@ $CollectionView.Filter = {
     $selectedSource = [string]$CmbSource.SelectedItem
 
     if ($ChkSelectedOnly.IsChecked -and -not $item.IsSelected) { return $false }
-    if ($selectedGroup -and $selectedGroup -ne "All groups" -and $item.Group -ne $selectedGroup) { return $false }
-    if ($selectedTag -and $selectedTag -ne "All tags" -and ($item.Tags -notcontains $selectedTag)) { return $false }
-    if ($selectedStatus -and $selectedStatus -ne "All statuses" -and $item.InstallStatus -ne $selectedStatus) { return $false }
-    if ($selectedSource -and $selectedSource -ne "All sources" -and $item.ManagerLabel -ne $selectedSource) { return $false }
+    if ($CmbGroup.SelectedIndex -gt 0 -and $item.Group -ne $selectedGroup) { return $false }
+    if ($CmbTag.SelectedIndex -gt 0 -and ($item.Tags -notcontains $selectedTag)) { return $false }
+    if ($CmbStatus.SelectedIndex -gt 0 -and $item.StatusText -ne $selectedStatus) { return $false }
+    if ($CmbSource.SelectedIndex -gt 0 -and $item.ManagerLabel -ne $selectedSource) { return $false }
 
     if ($searchText) {
         $hit = ([string]$item.Name).ToLowerInvariant().Contains($searchText) -or
@@ -7569,8 +9293,8 @@ $GridApps.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent
     $e.Handled = $true
 })
 
-if ($BtnExpandGroups) { $BtnExpandGroups.Add_Click({ [BatchInstallerV22.AppGroup]::SetAllExpanded($true) }) }
-if ($BtnCollapseGroups) { $BtnCollapseGroups.Add_Click({ [BatchInstallerV22.AppGroup]::SetAllExpanded($false) }) }
+if ($BtnExpandGroups) { $BtnExpandGroups.Add_Click({ [BatchInstallerV23.AppGroup]::SetAllExpanded($true) }) }
+if ($BtnCollapseGroups) { $BtnCollapseGroups.Add_Click({ [BatchInstallerV23.AppGroup]::SetAllExpanded($false) }) }
 
 # Column sort: sort inside each group and keep the groups in A-Z order
 $GridApps.Add_Sorting({
@@ -7620,13 +9344,13 @@ $Window.Add_PreviewKeyDown({
 
 $BtnImport.Add_Click({
     $openDialog = New-Object Microsoft.Win32.OpenFileDialog
-    $openDialog.Title  = "Select UniGetUI JSON Export File"
-    $openDialog.Filter = "UniGetUI lists (*.json;*.ubundle)|*.json;*.ubundle|All Files (*.*)|*.*"
+    $openDialog.Title  = (T 'Select UniGetUI JSON Export File')
+    $openDialog.Filter = (T 'UniGetUI lists (*.json;*.ubundle)|*.json;*.ubundle|All Files (*.*)|*.*')
     if ($openDialog.ShowDialog() -ne $true) { return }
 
     try {
         $rawJson = Get-Content -LiteralPath $openDialog.FileName -Raw -Encoding UTF8 | ConvertFrom-Json
-        if (-not $rawJson.packages) { throw "The selected JSON file does not contain a valid 'packages' array." }
+        if (-not $rawJson.packages) { throw (T 'The selected JSON file does not contain a valid ''packages'' array.') }
 
         # Validate every entry BEFORE touching the current list
         $parsed  = New-Object System.Collections.Generic.List[object]
@@ -7635,11 +9359,11 @@ $BtnImport.Add_Click({
             $pkgId = [string]$pkg.Id
             $pkgManager = if ($pkg.ManagerName) { ([string]$pkg.ManagerName).ToLowerInvariant() } else { "winget" }
             if (-not (Test-PackageIdSafe $pkgId)) {
-                $skipped.Add($(if ([string]::IsNullOrWhiteSpace($pkgId)) { "<missing Id>" } else { $pkgId }))
+                $skipped.Add($(if ([string]::IsNullOrWhiteSpace($pkgId)) { (T '<missing Id>') } else { $pkgId }))
                 continue
             }
             if (@('winget', 'pip', 'choco', 'chocolatey', 'scoop') -notcontains $pkgManager) {
-                $skipped.Add("$pkgId (manager '$($pkg.ManagerName)' is not supported)")
+                $skipped.Add((T '{0} (manager ''{1}'' is not supported)' $pkgId $($pkg.ManagerName)))
                 continue
             }
             $parsed.Add([PSCustomObject]@{
@@ -7649,9 +9373,9 @@ $BtnImport.Add_Click({
                 Source  = $(if ($pkg.Source) { [string]$pkg.Source } else { $pkgManager })
             })
         }
-        if ($parsed.Count -eq 0) { throw "No package in the file can be used ($($skipped.Count) skipped)." }
+        if ($parsed.Count -eq 0) { throw (T 'No package in the file can be used ({0} skipped).' $($skipped.Count)) }
 
-        $modeChoice = Show-Message -Text "Found $($parsed.Count) usable package(s) in the file ($($skipped.Count) skipped).`n`n- Yes: REPLACE the current list and tick the imported apps.`n- No: ADD new packages to the current list and tick them.`n- Cancel: do nothing." -Title "Import Mode" -Buttons YesNoCancel -Icon Question
+        $modeChoice = Show-Message -Text (T 'Found {0} usable package(s) in the file ({1} skipped).\n\n- Yes: REPLACE the current list and tick the imported apps.\n- No: ADD new packages to the current list and tick them.\n- Cancel: do nothing.' $($parsed.Count) $($skipped.Count)) -Title (T 'Import Mode') -Buttons YesNoCancel -Icon Question
         if ($modeChoice -eq [System.Windows.MessageBoxResult]::Cancel) { return }
 
         if ($modeChoice -eq [System.Windows.MessageBoxResult]::Yes) { $Apps.Clear() }
@@ -7673,11 +9397,11 @@ $BtnImport.Add_Click({
 
         if ($skipped.Count -gt 0) {
             $preview = ($skipped | Select-Object -First 12) -join "`n"
-            Show-Message -Text "$($skipped.Count) package(s) were skipped (Id missing, characters that are not allowed, or a package manager this tool does not use):`n`n$preview" -Title "Some Packages Skipped" -Icon Warning | Out-Null
+            Show-Message -Text (T '{0} package(s) were skipped (Id missing, characters that are not allowed, or a package manager this tool does not use):\n\n{1}' $($skipped.Count) $preview) -Title (T 'Some Packages Skipped') -Icon Warning | Out-Null
         }
     }
     catch {
-        Show-Message -Text "Failed to import the file:`n$($_.Exception.Message)" -Title "Import Error" -Icon Error | Out-Null
+        Show-Message -Text (T 'Failed to import the file:\n{0}' $($_.Exception.Message)) -Title (T 'Import Error') -Icon Error | Out-Null
     }
 })
 
@@ -7686,8 +9410,8 @@ $BtnExport.Add_Click({
     if ($selectedApps.Count -eq 0) { return }
 
     $saveDialog = New-Object Microsoft.Win32.SaveFileDialog
-    $saveDialog.Title    = "Export Ticked Applications ($($selectedApps.Count) apps)"
-    $saveDialog.Filter   = "UniGetUI Export JSON (*.json)|*.json|Standalone Install Script (*.ps1)|*.ps1"
+    $saveDialog.Title    = (T 'Export Ticked Applications ({0} apps)' $($selectedApps.Count))
+    $saveDialog.Filter   = (T 'UniGetUI Export JSON (*.json)|*.json|Standalone Install Script (*.ps1)|*.ps1')
     $saveDialog.FileName = "Selected-Apps-$(Get-Date -Format 'yyyyMMdd')"
     if ($saveDialog.ShowDialog() -ne $true) { return }
 
@@ -7709,13 +9433,13 @@ $BtnExport.Add_Click({
             $exportObject | ConvertTo-Json -Depth 5 | Out-File -FilePath $filePath -Encoding UTF8
         }
         elseif ($ext -eq ".ps1") {
-            if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action "export them")) { return }
+            if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action (T 'export them'))) { return }
             Get-InstallScriptContent -SelectedList $selectedApps -Silent | Out-File -FilePath $filePath -Encoding UTF8
         }
-        Show-Message -Text "Exported $($selectedApps.Count) application(s) to:`n$filePath" -Title "Export Complete" | Out-Null
+        Show-Message -Text (T 'Exported {0} application(s) to:\n{1}' $($selectedApps.Count) $filePath) -Title (T 'Export Complete') | Out-Null
     }
     catch {
-        Show-Message -Text "Export failed:`n$($_.Exception.Message)" -Title "Export Error" -Icon Error | Out-Null
+        Show-Message -Text (T 'Export failed:\n{0}' $($_.Exception.Message)) -Title (T 'Export Error') -Icon Error | Out-Null
     }
 })
 
@@ -7724,25 +9448,25 @@ $BtnInstall.Add_Click({
     if ($selectedApps.Count -eq 0) { return }
 
     $runAsAdmin = [bool]$ChkRunAsAdmin.IsChecked -and -not $IsElevated
-    $mode = if ($runAsAdmin -or $IsElevated) { "as administrator" } else { "as $env:USERNAME" }
+    $mode = if ($runAsAdmin -or $IsElevated) { (T 'as administrator') } else { (T 'as {0}' $env:USERNAME) }
     $chocoTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Chocolatey' }).Count
     $scoopTicked = @($selectedApps | Where-Object { $_.ManagerLabel -eq 'Scoop' }).Count
 
-    $confirmText = "Install $($selectedApps.Count) app(s) in a new PowerShell window, ${mode}?"
+    $confirmText = (T 'Install {0} app(s) in a new PowerShell window, {1}?' $($selectedApps.Count) ${mode})
     if ($chocoTicked -gt 0) {
-        $confirmText += "`n`n- $chocoTicked app(s) use Chocolatey. They install together in one administrator window"
-        if (-not (Test-ChocoAvailable)) { $confirmText += ", after Chocolatey itself is installed" }
+        $confirmText += ("`n`n" + (T '- {0} app(s) use Chocolatey. They install together in one administrator window' $chocoTicked))
+        if (-not (Test-ChocoAvailable)) { $confirmText += (T ', after Chocolatey itself is installed') }
         $confirmText += "."
     }
     if ($scoopTicked -gt 0) {
-        $scoopUser = if ($runAsAdmin -or $IsElevated) { "the administrator account" } else { $env:USERNAME }
-        $confirmText += "`n`n- $scoopTicked app(s) use Scoop and install for $scoopUser"
-        if (-not (Test-ScoopAvailable)) { $confirmText += ", after Scoop itself is installed" }
+        $scoopUser = if ($runAsAdmin -or $IsElevated) { (T 'the administrator account') } else { $env:USERNAME }
+        $confirmText += ("`n`n" + (T '- {0} app(s) use Scoop and install for {1}' $scoopTicked $scoopUser))
+        if (-not (Test-ScoopAvailable)) { $confirmText += (T ', after Scoop itself is installed') }
         $confirmText += "."
     }
-    $confirm = Show-Message -Text $confirmText -Title "Confirm Installation" -Buttons YesNo -Icon Question
+    $confirm = Show-Message -Text $confirmText -Title (T 'Confirm Installation') -Buttons YesNo -Icon Question
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
-    if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action "install them")) { return }
+    if (-not (Confirm-PaidApps -SelectedApps $selectedApps -Action (T 'install them'))) { return }
 
     $tempScript = Join-Path $env:TEMP ("Run-BatchInstall_{0}.ps1" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     Get-InstallScriptContent -SelectedList $selectedApps | Out-File -FilePath $tempScript -Encoding UTF8
@@ -7754,7 +9478,7 @@ $BtnInstall.Add_Click({
     }
     catch {
         # Most often: the admin prompt was cancelled
-        Show-Message -Text "The install window did not start:`n$($_.Exception.Message)" -Title "Install Not Started" -Icon Warning | Out-Null
+        Show-Message -Text (T 'The install window did not start:\n{0}' $($_.Exception.Message)) -Title (T 'Install Not Started') -Icon Warning | Out-Null
     }
 })
 
@@ -7762,21 +9486,20 @@ $BtnInstall.Add_Click({
 # SHELL - sidebar pages and background jobs
 # ==============================================================================
 
-$Settings = Read-WinsoftSettings
-
 function Update-Settings {
     # Save the settings; a read-only profile must not stop the app
     try { Save-WinsoftSettings -Settings $Settings }
-    catch { Show-Message -Text "The settings could not be saved:`n$($_.Exception.Message)" -Title "Settings" -Icon Warning | Out-Null }
+    catch { Show-Message -Text (T 'The settings could not be saved:\n{0}' $($_.Exception.Message)) -Title (T 'Settings') -Icon Warning | Out-Null }
 }
 
 function Show-Page {
-    param([ValidateSet('Apps', 'Clean', 'Specs', 'Policy', 'Settings', 'About')][string]$Page)
-    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Specs', $PageSpecs), @('Policy', $PagePolicy), @('Settings', $PageSettings), @('About', $PageAbout))) {
+    param([ValidateSet('Apps', 'Clean', 'Specs', 'Tweaks', 'Policy', 'Settings', 'About')][string]$Page)
+    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Specs', $PageSpecs), @('Tweaks', $PageTweaks), @('Policy', $PagePolicy), @('Settings', $PageSettings), @('About', $PageAbout))) {
         $p[1].Visibility = if ($p[0] -eq $Page) { 'Visible' } else { 'Collapsed' }
     }
     if ($Page -eq 'Clean') { Update-CleanStatus }
     if ($Page -eq 'Specs') { Update-SpecPage }
+    if ($Page -eq 'Tweaks') { Update-TweaksPage }
     if ($Page -eq 'Policy') { Update-PolicyPage }
     if ($Page -eq 'About') { Update-AboutPage }
 }
@@ -7784,6 +9507,7 @@ function Show-Page {
 $NavApps.Add_Checked({ Show-Page 'Apps' })
 $NavClean.Add_Checked({ Show-Page 'Clean' })
 $NavSpecs.Add_Checked({ Show-Page 'Specs' })
+$NavTweaks.Add_Checked({ Show-Page 'Tweaks' })
 $NavPolicy.Add_Checked({ Show-Page 'Policy' })
 $NavSettings.Add_Checked({ Show-Page 'Settings' })
 $NavAbout.Add_Checked({ Show-Page 'About' })
@@ -7804,7 +9528,11 @@ function Start-BackgroundJob {
     #>
     param([scriptblock]$Script, [hashtable]$Job, [scriptblock]$OnTick, [scriptblock]$OnDone)
 
-    $rs = [runspacefactory]::CreateRunspace()
+    # Give the job the T function and the texts of the current language
+    $sessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    $sessionState.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry 'T', ${function:T}.ToString()))
+    $sessionState.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry 'TextTable', $TextTable, ''))
+    $rs = [runspacefactory]::CreateRunspace($sessionState)
     $rs.ApartmentState = 'STA'     # the shell's Recycle Bin call needs it
     $rs.ThreadOptions  = 'ReuseThread'
     $rs.Open()
@@ -7864,7 +9592,7 @@ function Format-Bytes {
 
 function Update-DriveText {
     $drives = foreach ($d in [IO.DriveInfo]::GetDrives()) {
-        if ($d.DriveType -eq [IO.DriveType]::Fixed -and $d.IsReady) { "$($d.Name.TrimEnd('\')) $(Format-Bytes $d.AvailableFreeSpace) free of $(Format-Bytes $d.TotalSize)" }
+        if ($d.DriveType -eq [IO.DriveType]::Fixed -and $d.IsReady) { (T '{0} {1} free of {2}' $($d.Name.TrimEnd('\')) $(Format-Bytes $d.AvailableFreeSpace) $(Format-Bytes $d.TotalSize)) }
     }
     $TxtDrives.Text = $drives -join '     '
 }
@@ -7873,7 +9601,7 @@ function Update-CleanStatus {
     Update-DriveText
     $busy = [bool]$CleanState.Busy
     $BtnCleanScan.IsEnabled = $true
-    $BtnCleanScan.Content = if ($busy) { 'Stop' } elseif ($CleanState.Scanned) { 'Scan again' } else { 'Scan this PC' }
+    $BtnCleanScan.Content = if ($busy) { (T 'Stop') } elseif ($CleanState.Scanned) { (T 'Scan again') } else { (T 'Scan this PC') }
     # One primary button at a time: Scan before the first scan, Clean after it
     $BtnCleanScan.Style = $Window.FindResource($(if ($busy -or $CleanState.Scanned) { 'Btn' } else { 'BtnPrimary' }))
     $GridClean.IsEnabled = -not $busy
@@ -7885,7 +9613,7 @@ function Update-CleanStatus {
     $extra  = @($ticked | Where-Object { -not $_.SizeKnown }).Count
 
     $BtnClean.IsEnabled = (-not $busy -and $ticked.Count -gt 0)
-    $BtnClean.Content = if ($ticked.Count -eq 0) { 'Clean' } elseif ($known -gt 0) { "Clean $(Format-Bytes $known)" } else { "Clean $($ticked.Count) item(s)" }
+    $BtnClean.Content = if ($ticked.Count -eq 0) { (T 'Clean') } elseif ($known -gt 0) { (T 'Clean {0}' $(Format-Bytes $known)) } else { (T 'Clean {0} item(s)' $($ticked.Count)) }
     $BtnCleanSuggested.IsEnabled = (-not $busy -and $open.Count -gt 0)
     $BtnCleanNone.IsEnabled = (-not $busy -and $ticked.Count -gt 0)
 
@@ -7895,55 +9623,55 @@ function Update-CleanStatus {
     foreach ($tab in @($TabAll, $TabPackages, $TabProjects, $TabDocker, $TabEditors)) {
         $bytes = [long]0; $n = 0
         foreach ($i in $open) { if (-not $tab.Tag -or $i.Category -eq $tab.Tag) { $n++; if ($i.SizeKnown) { $bytes += $i.Size } } }
-        $label = if ($tab.Tag) { $tab.Tag } else { 'All' }
+        $label = if ($tab.Tag) { T $tab.Tag } else { (T 'All') }
         $tab.Content = if ($bytes -gt 0) { "$label  $(Format-Bytes $bytes)" } elseif ($n -gt 0) { "$label  $n" } else { $label }
     }
 
     if ($busy) { return }
     if ($CleanState.Scanned) {
-        $TxtCleanStatus.Text = "Found $(Format-Bytes $sum) in $($open.Count) item(s)  |  $($ticked.Count) ticked"
-        if ($extra -gt 0) { $TxtCleanStatus.Text += "  |  $extra with a size known only afterwards" }
+        $TxtCleanStatus.Text = (T 'Found {0} in {1} item(s)  |  {2} ticked' $(Format-Bytes $sum) $($open.Count) $($ticked.Count))
+        if ($extra -gt 0) { $TxtCleanStatus.Text += ("  " + (T '|  {0} with a size known only afterwards' $extra)) }
     }
     $TxtCleanHint.Text = switch ($Settings.DeleteMode) {
-        'smart'     { 'Caches are deleted for good, project folders go to the Recycle Bin. Change this in Settings.' }
-        'recycle'   { 'Folders go to the Recycle Bin, which has to be emptied to free the space. Change this in Settings.' }
-        'permanent' { 'Everything is deleted for good. Change this in Settings.' }
+        'smart'     { (T 'Caches are deleted for good, project folders go to the Recycle Bin. Change this in Settings.') }
+        'recycle'   { (T 'Folders go to the Recycle Bin, which has to be emptied to free the space. Change this in Settings.') }
+        'permanent' { (T 'Everything is deleted for good. Change this in Settings.') }
     }
 }
 
 function Start-CleanScan {
     $CleanItems.Clear()
-    $progress = if ('WinsoftClean1.CleanProgress' -as [type]) { New-Object WinsoftClean1.CleanProgress } else { $null }
+    $progress = if ('WinsoftClean2.CleanProgress' -as [type]) { New-Object WinsoftClean2.CleanProgress } else { $null }
     $CleanState.Job = [hashtable]::Synchronized(@{
         TypeCode = $CleanTypeCode; Progress = $progress; Rules = $CleanRules
         ProjectFolders = [string[]]@(Get-ProjectFolders); MinAgeDays = $Settings.MinAgeDays
     })
     $CleanState.Busy = 'scan'
-    $TxtCleanEmptyTitle.Text = 'Scanning...'
-    $TxtCleanEmptyText.Text = 'This can take a few minutes when there are many projects. Nothing is changed.'
-    $TxtCleanStatus.Text = 'Scanning...'
+    $TxtCleanEmptyTitle.Text = (T 'Scanning...')
+    $TxtCleanEmptyText.Text = (T 'This can take a few minutes when there are many projects. Nothing is changed.')
+    $TxtCleanStatus.Text = (T 'Scanning...')
     Update-CleanStatus
 
     Start-BackgroundJob -Script $CleanScanScript -Job $CleanState.Job -OnTick {
-        if ($CleanState.Job.Progress -and $CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = "Scanning: $($CleanState.Job.Progress.Text)" }
+        if ($CleanState.Job.Progress -and $CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = (T 'Scanning: {0}' $($CleanState.Job.Progress.Text)) }
     } -OnDone {
         param($scanResult, $scanError)
         $CleanState.Busy = ''
         $CleanState.Scanned = $true
         if ($scanError) {
             $CleanState.Scanned = $false
-            $TxtCleanEmptyTitle.Text = 'The scan did not finish'
+            $TxtCleanEmptyTitle.Text = (T 'The scan did not finish')
             $TxtCleanEmptyText.Text = $scanError
-            $TxtCleanStatus.Text = 'Not scanned yet'
+            $TxtCleanStatus.Text = (T 'Not scanned yet')
             Update-CleanStatus
             return
         }
         foreach ($i in @($scanResult.Items | Sort-Object -Property @{ Expression = 'SizeKnown'; Descending = $true }, @{ Expression = 'Size'; Descending = $true })) { $CleanItems.Add($i) }
-        $TxtCleanEmptyTitle.Text = if ($scanResult.Cancelled) { 'Scan stopped' } else { 'Nothing worth cleaning' }
-        $TxtCleanEmptyText.Text = if ($scanResult.Cancelled) { 'Scan again to see what can be cleaned.' } else { 'No cache or build folder of 1 MB or more was found. Are your project folders listed in Settings?' }
+        $TxtCleanEmptyTitle.Text = if ($scanResult.Cancelled) { (T 'Scan stopped') } else { (T 'Nothing worth cleaning') }
+        $TxtCleanEmptyText.Text = if ($scanResult.Cancelled) { (T 'Scan again to see what can be cleaned.') } else { (T 'No cache or build folder of 1 MB or more was found. Are your project folders listed in Settings?') }
         Update-CleanStatus
         if ($scanResult.Notes.Count -gt 0) {
-            $TxtCleanHint.Text = $scanResult.Notes[0] + $(if ($scanResult.Notes.Count -gt 1) { " (+$($scanResult.Notes.Count - 1) more, point here)" })
+            $TxtCleanHint.Text = $scanResult.Notes[0] + $(if ($scanResult.Notes.Count -gt 1) { (" " + (T '(+{0} more, point here)' $($scanResult.Notes.Count - 1))) })
             $TxtCleanHint.ToolTip = $scanResult.Notes -join "`n"
         } else { $TxtCleanHint.ToolTip = $null }
     }
@@ -7964,44 +9692,44 @@ function Start-Clean {
 
     $hasDisk = @($ticked | Where-Object { $_.Action -eq 'vhdx' }).Count -gt 0
     if ($hasDisk -and (Get-Process -Name 'Docker Desktop', 'com.docker.backend' -ErrorAction SilentlyContinue)) {
-        Show-Message -Text "Docker Desktop is running, so the virtual disks are in use.`n`nClean the Docker items first, then quit Docker Desktop, scan again and compact the disks." -Title "Quit Docker Desktop First" -Icon Warning | Out-Null
+        Show-Message -Text (T 'Docker Desktop is running, so the virtual disks are in use.\n\nClean the Docker items first, then quit Docker Desktop, scan again and compact the disks.') -Title (T 'Quit Docker Desktop First') -Icon Warning | Out-Null
         return
     }
 
-    $text = "Clean $($ticked.Count) item(s)?`n`n"
+    $text = ((T 'Clean {0} item(s)?' $($ticked.Count)) + "`n`n")
     $text += (($ticked | Select-Object -First 12 | ForEach-Object { "- $($_.Name)  ($($_.SizeText))" }) -join "`n")
-    if ($ticked.Count -gt 12) { $text += "`n- and $($ticked.Count - 12) more" }
+    if ($ticked.Count -gt 12) { $text += ("`n" + (T '- and {0} more' $($ticked.Count - 12))) }
     $text += "`n`n" + $(switch ($Settings.DeleteMode) {
-        'smart'     { 'Caches are deleted for good. Project folders go to the Recycle Bin.' }
-        'recycle'   { 'Folders go to the Recycle Bin. Docker and pnpm items are deleted for good.' }
-        'permanent' { 'Everything is deleted for good and cannot be restored.' }
+        'smart'     { (T 'Caches are deleted for good. Project folders go to the Recycle Bin.') }
+        'recycle'   { (T 'Folders go to the Recycle Bin. Docker and pnpm items are deleted for good.') }
+        'permanent' { (T 'Everything is deleted for good and cannot be restored.') }
     })
     $check = @($ticked | Where-Object { $_.Level -eq 'Check first' -and $_.Action -ne 'vhdx' })
-    if ($check.Count -gt 0) { $text += "`n`nMarked `"Check first`", because it may hold something that exists only here:`n" + (($check | Select-Object -First 8 | ForEach-Object { "- $($_.Name)" }) -join "`n") }
-    if ($hasDisk) { $text += "`n`nCompacting a virtual disk stops WSL and everything that runs in it. Save your work there first. Windows asks for admin rights." }
-    $text += "`n`nClose your editors and running projects first. Folders in use are skipped."
-    if ((Show-Message -Text $text -Title "Confirm Cleanup" -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    if ($check.Count -gt 0) { $text += ("`n`n" + (T 'Marked "Check first", because it may hold something that exists only here:') + "`n") + (($check | Select-Object -First 8 | ForEach-Object { "- $($_.Name)" }) -join "`n") }
+    if ($hasDisk) { $text += ("`n`n" + (T 'Compacting a virtual disk stops WSL and everything that runs in it. Save your work there first. Windows asks for admin rights.')) }
+    $text += ("`n`n" + (T 'Close your editors and running projects first. Folders in use are skipped.'))
+    if ((Show-Message -Text $text -Title (T 'Confirm Cleanup') -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
     $CleanState.Job = [hashtable]::Synchronized(@{
-        Progress = New-Object WinsoftClean1.CleanProgress
-        Items = $ticked; DeleteMode = $Settings.DeleteMode; CompactWorker = $CompactWorkerCode
+        Progress = New-Object WinsoftClean2.CleanProgress
+        Items = $ticked; DeleteMode = $Settings.DeleteMode; CompactWorker = Get-WorkerCode $CompactWorkerCode
         Hwnd = (New-Object System.Windows.Interop.WindowInteropHelper $Window).Handle
         Keep = Get-ProtectedFolders
         System = [string[]]@(@($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432) | Where-Object { $_ })
     })
     $CleanState.Busy = 'clean'
-    $TxtCleanStatus.Text = 'Cleaning...'
-    $TxtCleanHint.Text = 'Stop finishes the current folder first.'
+    $TxtCleanStatus.Text = (T 'Cleaning...')
+    $TxtCleanHint.Text = (T 'Stop finishes the current folder first.')
     Update-CleanStatus
 
     Start-BackgroundJob -Script $CleanRunScript -Job $CleanState.Job -OnTick {
-        if ($CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = "Cleaning: $($CleanState.Job.Progress.Text)" }
+        if ($CleanState.Job.Progress.Text) { $TxtCleanStatus.Text = (T 'Cleaning: {0}' $($CleanState.Job.Progress.Text)) }
     } -OnDone {
         param($runResult, $runError)
         $CleanState.Busy = ''
         if ($runError) {
             Update-CleanStatus
-            Show-Message -Text "The cleanup stopped:`n$runError" -Title "Cleanup" -Icon Error | Out-Null
+            Show-Message -Text (T 'The cleanup stopped:\n{0}' $runError) -Title (T 'Cleanup') -Icon Error | Out-Null
             return
         }
         $problems = New-Object System.Collections.Generic.List[string]
@@ -8017,12 +9745,12 @@ function Start-Clean {
         $CleanView.Refresh()
         Update-CleanStatus
         $cleanedCount = @($runResult.Report | Where-Object { $_.Ok }).Count
-        $summary = "Cleaned $cleanedCount item(s), $(Format-Bytes $runResult.Bytes)."
-        if ($runResult.Cancelled) { $summary = "Stopped. $summary" }
+        $summary = (T 'Cleaned {0} item(s), {1}.' $cleanedCount $(Format-Bytes $runResult.Bytes))
+        if ($runResult.Cancelled) { $summary = (T 'Stopped. {0}' $summary) }
         $TxtCleanStatus.Text = $summary
-        if ($Settings.DeleteMode -ne 'permanent') { $TxtCleanHint.Text = 'Empty the Recycle Bin to free the space of folders that were moved there.' }
+        if ($Settings.DeleteMode -ne 'permanent') { $TxtCleanHint.Text = (T 'Empty the Recycle Bin to free the space of folders that were moved there.') }
         if ($problems.Count -gt 0) {
-            Show-Message -Text ("$summary`n`nNot everything could be cleaned:`n" + (($problems | Select-Object -First 15) -join "`n")) -Title "Cleanup Finished" -Icon Warning | Out-Null
+            Show-Message -Text (((T '{0}\n\nNot everything could be cleaned:' $summary) + "`n") + (($problems | Select-Object -First 15) -join "`n")) -Title (T 'Cleanup Finished') -Icon Warning | Out-Null
         }
     }
 }
@@ -8037,7 +9765,7 @@ foreach ($tab in @($TabAll, $TabPackages, $TabProjects, $TabDocker, $TabEditors)
 
 $BtnCleanScan.Add_Click({
     if ($CleanState.Busy) {
-        if ($CleanState.Job.Progress) { $CleanState.Job.Progress.Cancel = $true; $BtnCleanScan.IsEnabled = $false; $BtnCleanScan.Content = 'Stopping...' }
+        if ($CleanState.Job.Progress) { $CleanState.Job.Progress.Cancel = $true; $BtnCleanScan.IsEnabled = $false; $BtnCleanScan.Content = (T 'Stopping...') }
         return
     }
     Start-CleanScan
@@ -8065,7 +9793,7 @@ $GridClean.Add_MouseDoubleClick({
 $Window.Add_Closing({
     param($sender, $e)
     if ($CleanState.Busy -ne 'clean') { if ($CleanState.Busy -and $CleanState.Job.Progress) { $CleanState.Job.Progress.Cancel = $true }; return }
-    $answer = Show-Message -Text "Cleaning is still running. Stop it and close Winsoft?" -Title "Still Cleaning" -Buttons YesNo -Icon Warning
+    $answer = Show-Message -Text (T 'Cleaning is still running. Stop it and close Winsoft?') -Title (T 'Still Cleaning') -Buttons YesNo -Icon Warning
     if ($answer -ne [System.Windows.MessageBoxResult]::Yes) { $e.Cancel = $true; return }
     $CleanState.Job.Progress.Cancel = $true
 })
@@ -8117,17 +9845,17 @@ function Start-PolicyWorker {
     try {
         if (-not (Test-Path -LiteralPath $Settings.PolicyFolder)) { $null = New-Item -ItemType Directory -Path $Settings.PolicyFolder -Force -ErrorAction Stop }
         ConvertTo-Json -InputObject $Work | Set-Content -LiteralPath $PolicyState.JobFile -Encoding UTF8 -ErrorAction Stop
-        Set-Content -LiteralPath $PolicyState.ScriptFile -Value $PolicyWorkerCode -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $PolicyState.ScriptFile -Value (Get-WorkerCode $PolicyWorkerCode) -Encoding UTF8 -ErrorAction Stop
         $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($PolicyState.ScriptFile)`"", '-JobPath', "`"$($PolicyState.JobFile)`"")
         $PolicyState.Process = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -PassThru -ErrorAction Stop
     }
     catch {
         $PolicyState.Process = $null
         Remove-Item -LiteralPath $PolicyState.JobFile, $PolicyState.ScriptFile -Force -ErrorAction SilentlyContinue
-        $TxtPolicyStatus.Text = "Nothing was changed: $($_.Exception.Message)"
+        $TxtPolicyStatus.Text = (T 'Nothing was changed: {0}' $($_.Exception.Message))
         return
     }
-    $TxtPolicyStatus.Text = 'Working in the administrator window...'
+    $TxtPolicyStatus.Text = (T 'Working in the administrator window...')
     Update-PolicyPage
 
     $policyTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -8141,11 +9869,11 @@ function Start-PolicyWorker {
         $outcome = $null
         try { $outcome = Get-Content -LiteralPath $PolicyState.ResultFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch {}
         Remove-Item -LiteralPath $PolicyState.JobFile, $PolicyState.ScriptFile, $PolicyState.ResultFile -Force -ErrorAction SilentlyContinue
-        if (-not $outcome) { $TxtPolicyStatus.Text = 'The administrator window closed before it finished. Check the newest backup in the list.' }
+        if (-not $outcome) { $TxtPolicyStatus.Text = (T 'The administrator window closed before it finished. Check the newest backup in the list.') }
         else {
             $TxtPolicyStatus.Text = $outcome.Message
             if ($outcome.Ok) { $TxtPolicyDescription.Text = '' }
-            else { Show-Message -Text $outcome.Message -Title "Group Policy" -Icon Error | Out-Null }
+            else { Show-Message -Text $outcome.Message -Title (T 'Group Policy') -Icon Error | Out-Null }
         }
         Update-PolicyPage
     })
@@ -8161,26 +9889,26 @@ $BtnPolicyRestore.Add_Click({
     if (-not $row) { return }
     $exact = [bool]$ChkPolicyExact.IsChecked
     $label = if ($row.Description) { "$($row.DateText) - $($row.Description)" } else { $row.DateText }
-    $text = "Restore this backup?`n`n$label`n`nThe current policy is backed up first, so you can go back.`n`n"
-    $text += if ($exact) { 'Administrative Templates settings that are not in the backup are removed.' } else { 'Policies added after the backup stay.' }
-    if ($row.Computer -and $row.Computer -ne $env:COMPUTERNAME) { $text += "`n`nThis backup was made on another computer ($($row.Computer)). Its security options, such as who may sign in, will apply here." }
-    $text += "`n`nSome settings need a sign-out or restart. On a work PC, company policy still wins over local policy."
-    if ((Show-Message -Text $text -Title "Restore Group Policy" -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    $text = ((T 'Restore this backup?\n\n{0}\n\nThe current policy is backed up first, so you can go back.' $label) + "`n`n")
+    $text += if ($exact) { (T 'Administrative Templates settings that are not in the backup are removed.') } else { (T 'Policies added after the backup stay.') }
+    if ($row.Computer -and $row.Computer -ne $env:COMPUTERNAME) { $text += ("`n`n" + (T 'This backup was made on another computer ({0}). Its security options, such as who may sign in, will apply here.' $($row.Computer))) }
+    $text += ("`n`n" + (T 'Some settings need a sign-out or restart. On a work PC, company policy still wins over local policy.'))
+    if ((Show-Message -Text $text -Title (T 'Restore Group Policy') -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
     Start-PolicyWorker -Work @{ Action = 'restore'; Description = $label; GpoFolder = $row.GpoFolder; Exact = $exact }
 })
 
 $BtnPolicyFolder.Add_Click({
     if (Test-Path -LiteralPath $Settings.PolicyFolder) { Start-Process explorer.exe -ArgumentList "`"$($Settings.PolicyFolder)`"" }
-    else { $TxtPolicyStatus.Text = 'The folder is created with the first backup.' }
+    else { $TxtPolicyStatus.Text = (T 'The folder is created with the first backup.') }
 })
 
 $BtnLgpoBrowse.Add_Click({
     $lgpoDialog = New-Object Microsoft.Win32.OpenFileDialog
-    $lgpoDialog.Title  = 'Choose LGPO.exe'
-    $lgpoDialog.Filter = 'LGPO.exe|LGPO.exe|Programs (*.exe)|*.exe'
+    $lgpoDialog.Title  = (T 'Choose LGPO.exe')
+    $lgpoDialog.Filter = (T 'LGPO.exe|LGPO.exe|Programs (*.exe)|*.exe')
     if ($lgpoDialog.ShowDialog() -ne $true) { return }
     if (-not (Test-LgpoFile $lgpoDialog.FileName)) {
-        Show-Message -Text "This file has no valid Microsoft signature, so Winsoft will not run it as administrator." -Title "LGPO.exe" -Icon Warning | Out-Null
+        Show-Message -Text (T 'This file has no valid Microsoft signature, so Winsoft will not run it as administrator.') -Title "LGPO.exe" -Icon Warning | Out-Null
         return
     }
     $Settings.LgpoPath = $lgpoDialog.FileName
@@ -8191,7 +9919,7 @@ $BtnLgpoBrowse.Add_Click({
 
 $BtnLgpoDownload.Add_Click({
     $BtnLgpoDownload.IsEnabled = $false
-    $BtnLgpoDownload.Content = 'Installing...'
+    $BtnLgpoDownload.Content = (T 'Installing...')
     $lgpoJob = @{
         Winget = [string](Get-WingetPath); PackageId = $LgpoWingetId; Finder = ${function:Find-WingetLgpo}.ToString()
         Url = $LgpoDownloadUrl; Target = $LgpoDefaultPath
@@ -8199,15 +9927,15 @@ $BtnLgpoDownload.Add_Click({
     Start-BackgroundJob -Script $LgpoSetupScript -Job $lgpoJob -OnDone {
         param($lgpoSource, $setupError)
         $BtnLgpoDownload.IsEnabled = $true
-        $BtnLgpoDownload.Content = 'Install LGPO'
+        $BtnLgpoDownload.Content = (T 'Install LGPO')
         $PolicyState.Lgpo = $null
         Update-PolicyPage
         if (-not $setupError) {
-            $TxtPolicyStatus.Text = if ($lgpoSource -eq 'winget') { 'LGPO.exe is ready, installed with winget.' } else { 'LGPO.exe is ready, downloaded from Microsoft.' }
+            $TxtPolicyStatus.Text = if ($lgpoSource -eq 'winget') { (T 'LGPO.exe is ready, installed with winget.') } else { (T 'LGPO.exe is ready, downloaded from Microsoft.') }
             if ($lgpoSource -eq 'winget') { Start-InstalledAppsScan }    # shows it as installed in the app list
             return
         }
-        $answer = Show-Message -Text "LGPO could not be installed:`n$setupError`n`nOpen Microsoft's download page? Tick LGPO.zip there, unpack it, then use `"I have it...`"." -Title "LGPO.exe" -Buttons YesNo -Icon Warning
+        $answer = Show-Message -Text (T 'LGPO could not be installed:\n{0}\n\nOpen Microsoft''s download page? Tick LGPO.zip there, unpack it, then use "I have it...".' $setupError) -Title "LGPO.exe" -Buttons YesNo -Icon Warning
         if ($answer -eq [System.Windows.MessageBoxResult]::Yes) { Start-Process $LgpoDownloadPage }
     }
 })
@@ -8223,7 +9951,7 @@ foreach ($radio in @($RadSmart, $RadRecycle, $RadPermanent)) {
 
 $AgeChoices = @(0, 7, 14, 30, 60, 90, 180, 365)
 if ($AgeChoices -notcontains $Settings.MinAgeDays) { $AgeChoices = @($AgeChoices + $Settings.MinAgeDays | Sort-Object) }
-$CmbMinAge.ItemsSource = @($AgeChoices | ForEach-Object { "$_ days" })
+$CmbMinAge.ItemsSource = @($AgeChoices | ForEach-Object { (T '{0} days' $_) })
 $CmbMinAge.SelectedIndex = [array]::IndexOf($AgeChoices, $Settings.MinAgeDays)
 $CmbMinAge.Add_SelectionChanged({ $Settings.MinAgeDays = $AgeChoices[$CmbMinAge.SelectedIndex]; Update-Settings })
 
@@ -8232,7 +9960,7 @@ Update-ProjectList
 $LstProjects.Add_SelectionChanged({ $BtnProjectRemove.IsEnabled = ($null -ne $LstProjects.SelectedItem) })
 
 $BtnProjectAdd.Add_Click({
-    $folder = Select-Folder -Description 'Choose a folder that holds your projects'
+    $folder = Select-Folder -Description (T 'Choose a folder that holds your projects')
     if (-not $folder) { return }
     if (@(Get-ProjectFolders) -contains $folder) { return }
     $Settings.ProjectFolders = [string[]]@(@(Get-ProjectFolders) + $folder)
@@ -8248,11 +9976,193 @@ $BtnProjectRemove.Add_Click({
 
 $TxtPolicyFolder.Text = $Settings.PolicyFolder
 $BtnPolicyFolderChange.Add_Click({
-    $folder = Select-Folder -Description 'Choose where Group Policy backups are kept' -Start $Settings.PolicyFolder
+    $folder = Select-Folder -Description (T 'Choose where Group Policy backups are kept') -Start $Settings.PolicyFolder
     if (-not $folder) { return }
     $Settings.PolicyFolder = $folder
     $TxtPolicyFolder.Text = $folder
     Update-Settings
+})
+
+# --- Language
+$LanguageCodes = @('auto') + @($LanguageNames.Keys)
+$CmbLanguage.ItemsSource = @(T 'Same as Windows') + @($LanguageNames.Values)
+$CmbLanguage.SelectedIndex = [Math]::Max(0, [array]::IndexOf($LanguageCodes, $Settings.Language))
+
+function Test-WorkRunning {
+    # Work that reports back to this window, so the window must not be replaced now
+    return [bool]($State.ScanRunspace -or $State.SetupProcess -or $CleanState.Busy -or $SpecState.Busy -or $PolicyState.Process -or $TweakUi.Process -or -not $BtnLgpoDownload.IsEnabled)
+}
+
+$CmbLanguage.Add_SelectionChanged({
+    $newLanguage = $LanguageCodes[$CmbLanguage.SelectedIndex]
+    if ($newLanguage -eq $Settings.Language) { return }
+    if (Test-WorkRunning) {
+        Show-Message -Text (T 'Something is still running. Change the language when it is finished.') -Title (T 'Language') | Out-Null
+        $CmbLanguage.SelectedIndex = [array]::IndexOf($LanguageCodes, $Settings.Language)
+        return
+    }
+    $Settings.Language = $newLanguage
+    Update-Settings
+    if ((Resolve-Language $newLanguage) -eq $Language) { return }
+    # The texts are filled in when the window is built, so build it again
+    $State.Reopen = $true
+    # Close after the open list is gone, or a tooltip of this window can stay on the screen
+    $null = $Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{ $Window.Close() })
+})
+# ==============================================================================
+# PAGE: Utilities
+# ==============================================================================
+
+. $TweakLibrary
+$TweakUi = @{ Boxes = @{}; States = @{}; Process = $null; Files = @(); Explorer = $false; Problems = @() }
+
+foreach ($section in @($Tweaks | ForEach-Object { $_.Section } | Select-Object -Unique)) {
+    $card = New-Object System.Windows.Controls.Border
+    $card.Style = $Window.FindResource('Card')
+    $stack = New-Object System.Windows.Controls.StackPanel
+    $title = New-Object System.Windows.Controls.TextBlock
+    $title.Text = T $section
+    $title.Style = $Window.FindResource('CardTitle')
+    [void]$stack.Children.Add($title)
+    foreach ($tweak in @($Tweaks | Where-Object { $_.Section -eq $section })) {
+        $label = New-Object System.Windows.Controls.TextBlock
+        $label.Text = (T $tweak.Name) + $(if ($tweak.Admin) { ("  " + (T '(needs admin rights)')) } else { '' })
+        $label.Foreground = '#111827'
+        $label.TextWrapping = 'Wrap'
+        $hint = New-Object System.Windows.Controls.TextBlock
+        $hint.Text = T $tweak.Note
+        $hint.Style = $Window.FindResource('PageHint')
+        $texts = New-Object System.Windows.Controls.StackPanel
+        [void]$texts.Children.Add($label)
+        [void]$texts.Children.Add($hint)
+        $box = New-Object System.Windows.Controls.CheckBox
+        $box.Content = $texts
+        $box.Margin = '0,12,0,0'
+        $box.Tag = $hint
+        $box.Add_Click({ Update-TweakButtons })
+        $TweakUi.Boxes[$tweak.Id] = $box
+        [void]$stack.Children.Add($box)
+    }
+    $card.Child = $stack
+    [void]$PanelTweaks.Children.Add($card)
+}
+
+function Get-TweakChanges {
+    # Ticks that differ from what Windows has now
+    foreach ($tweak in $Tweaks) {
+        $box = $TweakUi.Boxes[$tweak.Id]
+        $now = $TweakUi.States[$tweak.Id]
+        if ($box.IsEnabled -and @('on', 'off') -contains $now -and ([bool]$box.IsChecked) -ne ($now -eq 'on')) {
+            [PSCustomObject]@{ Id = $tweak.Id; On = [bool]$box.IsChecked; Admin = $tweak.Admin; Explorer = $tweak.Explorer }
+        }
+    }
+}
+
+function Update-TweakButtons {
+    $count = @(Get-TweakChanges).Count
+    $BtnTweakApply.IsEnabled = ($count -gt 0 -and -not $TweakUi.Process)
+    $BtnTweakApply.Content = if ($count -gt 0) { (T 'Apply {0} change(s)' $count) } else { (T 'Apply') }
+}
+
+function Update-TweaksPage {
+    # Reads the real state from Windows, and drops ticks that were not applied
+    if ($TweakUi.Process) { return }
+    foreach ($tweak in $Tweaks) {
+        $box = $TweakUi.Boxes[$tweak.Id]
+        $now = Get-TweakState $tweak
+        $TweakUi.States[$tweak.Id] = $now
+        $canChange = @('on', 'off') -contains $now
+        $box.IsChecked = ($now -eq 'on')
+        $box.IsEnabled = $canChange
+        $box.Opacity = if ($canChange) { 1 } else { 0.55 }
+        $box.Tag.Text = if ($canChange) { T $tweak.Note } else { $now }
+    }
+    Update-TweakButtons
+}
+
+function Complete-TweakChanges {
+    param([string[]]$Problems)
+    Update-TweaksPage
+    if ($Problems.Count) {
+        $TxtTweakStatus.Text = (T 'Not everything could be changed.')
+        Show-Message -Text (((T 'Not everything could be changed:') + "`n`n") + (($Problems | ForEach-Object { "- $_" }) -join "`n")) -Title (T 'Utilities') -Icon Warning | Out-Null
+    }
+    else { $TxtTweakStatus.Text = 'Done.' }
+    if ($TweakUi.Explorer) { $TxtTweakStatus.Text += (" " + (T 'Restart Explorer to see the changes.')) }
+}
+
+function Start-TweakChanges {
+    $changes = @(Get-TweakChanges)
+    if ($changes.Count -eq 0) { return }
+    if (@($changes | Where-Object { $_.Id -eq 'run-ps1' -and $_.On }).Count) {
+        $answer = Show-Message -Text (T 'Run .ps1 files with a double-click?\n\nWindows opens scripts in an editor on purpose. After this change, one double-click runs a script with your rights. Unsigned scripts from the internet stay blocked.') -Title (T 'Run Scripts with a Double-Click') -Buttons YesNo -Icon Warning
+        if ($answer -ne [System.Windows.MessageBoxResult]::Yes) {
+            $TweakUi.Boxes['run-ps1'].IsChecked = $false
+            Update-TweakButtons
+            return
+        }
+    }
+    $TweakUi.Explorer = @($changes | Where-Object { $_.Explorer }).Count -gt 0
+    $user  = @($changes | Where-Object { -not $_.Admin })
+    $admin = @($changes | Where-Object { $_.Admin })
+    if ($IsElevated) { $user = $changes; $admin = @() }
+    $TweakUi.Problems = [string[]]@(if ($user.Count) { Invoke-TweakChanges -Changes $user })
+    if ($admin.Count -eq 0) { Complete-TweakChanges -Problems $TweakUi.Problems; return }
+
+    $id = [guid]::NewGuid().ToString('N')
+    $jobFile    = Join-Path $env:TEMP "winsoft_tweaks_$id.json"
+    $scriptFile = Join-Path $env:TEMP "winsoft_tweaks_$id.ps1"
+    $resultFile = Join-Path $env:TEMP "winsoft_tweaks_$id.result.json"
+    $TweakUi.Files = @($jobFile, $scriptFile, $resultFile)
+    try {
+        ConvertTo-Json -Depth 4 -InputObject @{ Changes = @($admin | Select-Object Id, On); ResultPath = $resultFile } | Set-Content -LiteralPath $jobFile -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $scriptFile -Value (Get-WorkerCode $TweakWorkerCode) -Encoding UTF8 -ErrorAction Stop
+        $TweakUi.Process = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$scriptFile`"", '-JobPath', "`"$jobFile`"")
+    }
+    catch {
+        $TweakUi.Process = $null
+        Remove-Item -LiteralPath $TweakUi.Files -Force -ErrorAction SilentlyContinue
+        Complete-TweakChanges -Problems ($TweakUi.Problems + @((T 'Changes that need admin rights: {0}' $($_.Exception.Message))))
+        return
+    }
+    $TxtTweakStatus.Text = (T 'Applying the changes that need admin rights...')
+    Update-TweakButtons
+    $tweakTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $tweakTimer.Interval = [TimeSpan]::FromMilliseconds(300)
+    $tweakTimer.Add_Tick({
+        $exited = $true
+        try { $exited = $TweakUi.Process.HasExited } catch { $exited = Test-Path -LiteralPath $TweakUi.Files[2] }
+        if (-not $exited) { return }
+        $this.Stop()
+        $TweakUi.Process = $null
+        try { $adminProblems = @((Get-Content -LiteralPath $TweakUi.Files[2] -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).Problems | Where-Object { $_ }) }
+        catch { $adminProblems = @((T 'Changes that need admin rights: the admin step did not finish')) }
+        Remove-Item -LiteralPath $TweakUi.Files -Force -ErrorAction SilentlyContinue
+        Complete-TweakChanges -Problems ($TweakUi.Problems + $adminProblems)
+    })
+    $tweakTimer.Start()
+}
+
+$BtnTweakApply.Add_Click({ Start-TweakChanges })
+$BtnRestartExplorer.Add_Click({
+    $answer = Show-Message -Text (T 'Restart Explorer now?\n\nOpen folder windows close, and the taskbar disappears for a moment. Wait until file copies are finished.') -Title (T 'Restart Explorer') -Buttons YesNo -Icon Question
+    if ($answer -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    # Only this user's session: other people may be signed in too
+    $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session } | Stop-Process -Force -ErrorAction SilentlyContinue
+    $TweakUi.Explorer = $false
+    $TxtTweakStatus.Text = (T 'Explorer was restarted.')
+    # Windows starts it again by itself. If not, do it here, but never as administrator.
+    $explorerTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $explorerTimer.Interval = [TimeSpan]::FromSeconds(4)
+    $explorerTimer.Add_Tick({
+        $this.Stop()
+        $here = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+        if (@(Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $here }).Count) { return }
+        if ($IsElevated) { $TxtTweakStatus.Text = (T 'Explorer did not come back. Press Ctrl+Shift+Esc, then Run new task, and type explorer.') }
+        else { Start-Process explorer.exe }
+    })
+    $explorerTimer.Start()
 })
 # ==============================================================================
 # PAGES: This PC and About
@@ -8267,21 +10177,21 @@ function Update-SpecPage {
     $SpecState.Busy = $true
     $BtnSpecRefresh.IsEnabled = $false
     $BtnSpecCopy.IsEnabled = $false
-    $TxtSpecStatus.Text = 'Reading the specs of this PC...'
+    $TxtSpecStatus.Text = (T 'Reading the specs of this PC...')
     Start-BackgroundJob -Script $SpecScanScript -Job @{} -OnDone {
         param($specResult, $specError)
         $SpecState.Busy = $false
         $BtnSpecRefresh.IsEnabled = $true
         if ($specError -or -not $specResult) {
             $BtnSpecCopy.IsEnabled = [bool]$SpecState.Sections
-            $TxtSpecStatus.Text = "The specs could not be read: $specError"
+            $TxtSpecStatus.Text = (T 'The specs could not be read: {0}' $specError)
             return
         }
         $SpecState.Sections = @($specResult.Sections)
         $ListSpecLeft.ItemsSource  = [object[]]@($SpecState.Sections | Where-Object { $_.Column -eq 0 })
         $ListSpecRight.ItemsSource = [object[]]@($SpecState.Sections | Where-Object { $_.Column -eq 1 })
         $BtnSpecCopy.IsEnabled = $true
-        $TxtSpecStatus.Text = "Read at $($specResult.Time.ToString('HH:mm')). Nothing is sent anywhere."
+        $TxtSpecStatus.Text = (T 'Read at {0}. Nothing is sent anywhere.' $($specResult.Time.ToString('HH:mm')))
     }
 }
 
@@ -8290,35 +10200,35 @@ $BtnSpecCopy.Add_Click({
     $specText = ConvertTo-SpecText -Sections $SpecState.Sections -IncludePrivate:([bool]$ChkSpecPrivate.IsChecked)
     # Another program can hold the clipboard open for a moment
     try { [System.Windows.Clipboard]::SetDataObject($specText, $true) }
-    catch { $TxtSpecStatus.Text = 'The clipboard is in use by another program. Try again.'; return }
-    $TxtSpecStatus.Text = if ($ChkSpecPrivate.IsChecked) { 'Copied, with serial number and network addresses.' } else { 'Copied, without serial number and network addresses.' }
+    catch { $TxtSpecStatus.Text = (T 'The clipboard is in use by another program. Try again.'); return }
+    $TxtSpecStatus.Text = if ($ChkSpecPrivate.IsChecked) { (T 'Copied, with serial number and network addresses.') } else { (T 'Copied, without serial number and network addresses.') }
 })
 
 function Update-AboutPage {
     # Uses the last scan result, so the UI thread never waits on a package manager
     $scan = $State.LastScan
     $wingetStatus = if ($scan -and $scan.WingetAvailable) {
-        if ($scan.WingetVersion) { "Installed ($($scan.WingetVersion))" } else { "Installed" }
-    } elseif (Test-WingetAvailable) { "Installed (version not read yet)" } else { "Not installed" }
+        if ($scan.WingetVersion) { (T 'Installed ({0})' $($scan.WingetVersion)) } else { (T 'Installed') }
+    } elseif (Test-WingetAvailable) { (T 'Installed (version not read yet)') } else { (T 'Not installed') }
     $chocoStatus = if (Test-ChocoAvailable) {
-        if ($scan -and $scan.ChocoVersion) { "Installed (v$($scan.ChocoVersion), $($scan.ChocoIds.Count) packages)" } else { "Installed" }
-    } else { "Not installed" }
+        if ($scan -and $scan.ChocoVersion) { (T 'Installed (v{0}, {1} packages)' $($scan.ChocoVersion) $($scan.ChocoIds.Count)) } else { (T 'Installed') }
+    } else { (T 'Not installed') }
     $scoopStatus = if (Test-ScoopAvailable) {
-        if ($scan -and $scan.ScoopVersion) { "Installed (v$($scan.ScoopVersion), $($scan.ScoopIds.Count) apps)" } else { "Installed" }
-    } else { "Not installed" }
+        if ($scan -and $scan.ScoopVersion) { (T 'Installed (v{0}, {1} apps)' $($scan.ScoopVersion) $($scan.ScoopIds.Count)) } else { (T 'Installed') }
+    } else { (T 'Not installed') }
     $groupCount     = @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique).Count
     $installedCount = @($Apps | Where-Object { $_.InstallStatus -eq "Installed" }).Count
 
     $ListAbout.ItemsSource = [object[]]@(
-        [PSCustomObject]@{ Label = 'Version'; Value = "$ScriptVersion ($ScriptReleaseDate)" }
-        [PSCustomObject]@{ Label = 'Author'; Value = $ScriptAuthor }
-        [PSCustomObject]@{ Label = 'License'; Value = 'MIT' }
-        [PSCustomObject]@{ Label = 'Runs on'; Value = "PowerShell $($PSVersionTable.PSVersion), as $(if ($IsElevated) { 'administrator' } else { 'standard user' })" }
-        [PSCustomObject]@{ Label = 'App list'; Value = "$($Apps.Count) apps in $groupCount groups, $installedCount installed on this PC`nFrom: $CatalogLabel" }
+        [PSCustomObject]@{ Label = (T 'Version'); Value = "$ScriptVersion ($ScriptReleaseDate)" }
+        [PSCustomObject]@{ Label = (T 'Author'); Value = $ScriptAuthor }
+        [PSCustomObject]@{ Label = (T 'License'); Value = 'MIT' }
+        [PSCustomObject]@{ Label = (T 'Runs on'); Value = (T 'PowerShell {0}, as {1}' $($PSVersionTable.PSVersion) $(if ($IsElevated) { (T 'administrator') } else { (T 'standard user') })) }
+        [PSCustomObject]@{ Label = (T 'App list'); Value = (T '{0} apps in {1} groups, {2} installed on this PC\nFrom: {3}' $($Apps.Count) $groupCount $installedCount $CatalogLabel) }
         [PSCustomObject]@{ Label = 'winget'; Value = $wingetStatus }
         [PSCustomObject]@{ Label = 'Chocolatey'; Value = $chocoStatus }
         [PSCustomObject]@{ Label = 'Scoop'; Value = $scoopStatus }
-        [PSCustomObject]@{ Label = 'Settings file'; Value = $(if (Test-Path -LiteralPath $SettingsPath) { $SettingsPath } else { "$SettingsPath`nNot created yet: all settings are at their defaults" }) }
+        [PSCustomObject]@{ Label = (T 'Settings file'); Value = $(if (Test-Path -LiteralPath $SettingsPath) { $SettingsPath } else { (T '{0}\nNot created yet: all settings are at their defaults' $SettingsPath) }) }
     )
 }
 
@@ -8330,18 +10240,40 @@ $BtnAboutIssues.Add_Click({ Start-Process "$ScriptRepoUrl/issues" })
 Refresh-FilterDropdowns
 Update-Status
 Update-ManagerChips
+# Opened again after a language change: restore the list (it may hold imported apps) and the
+# ticks, and go back to Settings
+$IsReopened = $null -ne $ReopenApps
+if ($IsReopened) {
+    $byId = @{}
+    foreach ($app in $Apps) { $byId[$app.Id] = $app }
+    $Apps.Clear()
+    foreach ($old in $ReopenApps) {
+        $app = $byId[$old.Id]
+        if (-not $app) { $app = New-AppViewModel -Id $old.Id -Name $old.Name -Manager $old.Manager -Source $old.Source -Lookup $CatalogLookup }
+        $app.IsSelected = $old.IsSelected
+        $Apps.Add($app)
+    }
+    Refresh-FilterDropdowns
+    Update-Status
+    $NavSettings.IsChecked = $true
+}
 $Window.Add_ContentRendered({
     Start-InstalledAppsScan
     if ($Catalog.Problems.Count -gt 0) {
         $list = ($Catalog.Problems | Select-Object -First 15) -join "`n"
-        Show-Message -Text "catalog.json has $($Catalog.Problems.Count) problem(s). The app still works; bad entries were skipped.`n`n$list" -Title "Catalog Warnings" -Icon Warning | Out-Null
+        Show-Message -Text (T 'catalog.json has {0} problem(s). The app still works; bad entries were skipped.\n\n{1}' $($Catalog.Problems.Count) $list) -Title (T 'Catalog Warnings') -Icon Warning | Out-Null
     }
-    if (-not (Test-WingetAvailable)) {
+    if (-not $IsReopened -and -not (Test-WingetAvailable)) {
         # Same as pressing Install on the winget chip; asks first
         Start-ManagerSetup -Which 'winget'
     }
 })
 $Window.ShowDialog() | Out-Null
+
+if ($State.Reopen) {
+    $ReopenApps = @($Apps | Select-Object Id, Name, Manager, Source, IsSelected)
+    & $SelfBlock -CatalogPath $CatalogPath
+}
 }
 
 & $BatchInstallerMain -CatalogPath $CatalogPath -ValidateCatalog:([bool]$ValidateCatalog)

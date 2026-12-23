@@ -46,17 +46,17 @@ function Start-PolicyWorker {
     try {
         if (-not (Test-Path -LiteralPath $Settings.PolicyFolder)) { $null = New-Item -ItemType Directory -Path $Settings.PolicyFolder -Force -ErrorAction Stop }
         ConvertTo-Json -InputObject $Work | Set-Content -LiteralPath $PolicyState.JobFile -Encoding UTF8 -ErrorAction Stop
-        Set-Content -LiteralPath $PolicyState.ScriptFile -Value $PolicyWorkerCode -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $PolicyState.ScriptFile -Value (Get-WorkerCode $PolicyWorkerCode) -Encoding UTF8 -ErrorAction Stop
         $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($PolicyState.ScriptFile)`"", '-JobPath', "`"$($PolicyState.JobFile)`"")
         $PolicyState.Process = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -PassThru -ErrorAction Stop
     }
     catch {
         $PolicyState.Process = $null
         Remove-Item -LiteralPath $PolicyState.JobFile, $PolicyState.ScriptFile -Force -ErrorAction SilentlyContinue
-        $TxtPolicyStatus.Text = "Nothing was changed: $($_.Exception.Message)"
+        $TxtPolicyStatus.Text = (T 'Nothing was changed: {0}' $($_.Exception.Message))
         return
     }
-    $TxtPolicyStatus.Text = 'Working in the administrator window...'
+    $TxtPolicyStatus.Text = (T 'Working in the administrator window...')
     Update-PolicyPage
 
     $policyTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -70,11 +70,11 @@ function Start-PolicyWorker {
         $outcome = $null
         try { $outcome = Get-Content -LiteralPath $PolicyState.ResultFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch {}
         Remove-Item -LiteralPath $PolicyState.JobFile, $PolicyState.ScriptFile, $PolicyState.ResultFile -Force -ErrorAction SilentlyContinue
-        if (-not $outcome) { $TxtPolicyStatus.Text = 'The administrator window closed before it finished. Check the newest backup in the list.' }
+        if (-not $outcome) { $TxtPolicyStatus.Text = (T 'The administrator window closed before it finished. Check the newest backup in the list.') }
         else {
             $TxtPolicyStatus.Text = $outcome.Message
             if ($outcome.Ok) { $TxtPolicyDescription.Text = '' }
-            else { Show-Message -Text $outcome.Message -Title "Group Policy" -Icon Error | Out-Null }
+            else { Show-Message -Text $outcome.Message -Title (T 'Group Policy') -Icon Error | Out-Null }
         }
         Update-PolicyPage
     })
@@ -90,26 +90,26 @@ $BtnPolicyRestore.Add_Click({
     if (-not $row) { return }
     $exact = [bool]$ChkPolicyExact.IsChecked
     $label = if ($row.Description) { "$($row.DateText) - $($row.Description)" } else { $row.DateText }
-    $text = "Restore this backup?`n`n$label`n`nThe current policy is backed up first, so you can go back.`n`n"
-    $text += if ($exact) { 'Administrative Templates settings that are not in the backup are removed.' } else { 'Policies added after the backup stay.' }
-    if ($row.Computer -and $row.Computer -ne $env:COMPUTERNAME) { $text += "`n`nThis backup was made on another computer ($($row.Computer)). Its security options, such as who may sign in, will apply here." }
-    $text += "`n`nSome settings need a sign-out or restart. On a work PC, company policy still wins over local policy."
-    if ((Show-Message -Text $text -Title "Restore Group Policy" -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    $text = ((T 'Restore this backup?\n\n{0}\n\nThe current policy is backed up first, so you can go back.' $label) + "`n`n")
+    $text += if ($exact) { (T 'Administrative Templates settings that are not in the backup are removed.') } else { (T 'Policies added after the backup stay.') }
+    if ($row.Computer -and $row.Computer -ne $env:COMPUTERNAME) { $text += ("`n`n" + (T 'This backup was made on another computer ({0}). Its security options, such as who may sign in, will apply here.' $($row.Computer))) }
+    $text += ("`n`n" + (T 'Some settings need a sign-out or restart. On a work PC, company policy still wins over local policy.'))
+    if ((Show-Message -Text $text -Title (T 'Restore Group Policy') -Buttons YesNo -Icon Warning) -ne [System.Windows.MessageBoxResult]::Yes) { return }
     Start-PolicyWorker -Work @{ Action = 'restore'; Description = $label; GpoFolder = $row.GpoFolder; Exact = $exact }
 })
 
 $BtnPolicyFolder.Add_Click({
     if (Test-Path -LiteralPath $Settings.PolicyFolder) { Start-Process explorer.exe -ArgumentList "`"$($Settings.PolicyFolder)`"" }
-    else { $TxtPolicyStatus.Text = 'The folder is created with the first backup.' }
+    else { $TxtPolicyStatus.Text = (T 'The folder is created with the first backup.') }
 })
 
 $BtnLgpoBrowse.Add_Click({
     $lgpoDialog = New-Object Microsoft.Win32.OpenFileDialog
-    $lgpoDialog.Title  = 'Choose LGPO.exe'
-    $lgpoDialog.Filter = 'LGPO.exe|LGPO.exe|Programs (*.exe)|*.exe'
+    $lgpoDialog.Title  = (T 'Choose LGPO.exe')
+    $lgpoDialog.Filter = (T 'LGPO.exe|LGPO.exe|Programs (*.exe)|*.exe')
     if ($lgpoDialog.ShowDialog() -ne $true) { return }
     if (-not (Test-LgpoFile $lgpoDialog.FileName)) {
-        Show-Message -Text "This file has no valid Microsoft signature, so Winsoft will not run it as administrator." -Title "LGPO.exe" -Icon Warning | Out-Null
+        Show-Message -Text (T 'This file has no valid Microsoft signature, so Winsoft will not run it as administrator.') -Title "LGPO.exe" -Icon Warning | Out-Null
         return
     }
     $Settings.LgpoPath = $lgpoDialog.FileName
@@ -120,7 +120,7 @@ $BtnLgpoBrowse.Add_Click({
 
 $BtnLgpoDownload.Add_Click({
     $BtnLgpoDownload.IsEnabled = $false
-    $BtnLgpoDownload.Content = 'Installing...'
+    $BtnLgpoDownload.Content = (T 'Installing...')
     $lgpoJob = @{
         Winget = [string](Get-WingetPath); PackageId = $LgpoWingetId; Finder = ${function:Find-WingetLgpo}.ToString()
         Url = $LgpoDownloadUrl; Target = $LgpoDefaultPath
@@ -128,15 +128,15 @@ $BtnLgpoDownload.Add_Click({
     Start-BackgroundJob -Script $LgpoSetupScript -Job $lgpoJob -OnDone {
         param($lgpoSource, $setupError)
         $BtnLgpoDownload.IsEnabled = $true
-        $BtnLgpoDownload.Content = 'Install LGPO'
+        $BtnLgpoDownload.Content = (T 'Install LGPO')
         $PolicyState.Lgpo = $null
         Update-PolicyPage
         if (-not $setupError) {
-            $TxtPolicyStatus.Text = if ($lgpoSource -eq 'winget') { 'LGPO.exe is ready, installed with winget.' } else { 'LGPO.exe is ready, downloaded from Microsoft.' }
+            $TxtPolicyStatus.Text = if ($lgpoSource -eq 'winget') { (T 'LGPO.exe is ready, installed with winget.') } else { (T 'LGPO.exe is ready, downloaded from Microsoft.') }
             if ($lgpoSource -eq 'winget') { Start-InstalledAppsScan }    # shows it as installed in the app list
             return
         }
-        $answer = Show-Message -Text "LGPO could not be installed:`n$setupError`n`nOpen Microsoft's download page? Tick LGPO.zip there, unpack it, then use `"I have it...`"." -Title "LGPO.exe" -Buttons YesNo -Icon Warning
+        $answer = Show-Message -Text (T 'LGPO could not be installed:\n{0}\n\nOpen Microsoft''s download page? Tick LGPO.zip there, unpack it, then use "I have it...".' $setupError) -Title "LGPO.exe" -Buttons YesNo -Icon Warning
         if ($answer -eq [System.Windows.MessageBoxResult]::Yes) { Start-Process $LgpoDownloadPage }
     }
 })

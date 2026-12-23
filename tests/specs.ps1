@@ -8,7 +8,7 @@ Add -Real to print the specs of this PC instead.
 #>
 param([string]$RepoRoot = $(if ($env:WINSOFT_REPO) { $env:WINSOFT_REPO } else { Split-Path -Parent $PSScriptRoot }), [switch]$Real)
 $ErrorActionPreference = 'Stop'
-. ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $RepoRoot 'src\modules\48-PcSpecs.ps1'))))
+foreach ($m in '10-Common', '11-Text', '48-PcSpecs') { . ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $RepoRoot "src\modules\$m.ps1")))) }
 if ($Real) { ConvertTo-SpecText -Sections (& $SpecScanScript @{}).Sections -IncludePrivate; return }
 
 $script:failures = 0
@@ -45,7 +45,7 @@ Assert ((Get-Value $scan 'Processor' 'Name') -eq 'Example Core 9 8945') 'process
 Assert ((Get-Value $scan 'Processor' 'Base speed') -eq '4.0 GHz') 'processor speed'
 Assert ((Get-Value $scan 'Processor' 'L3 cache') -eq '16 MB') 'L3 cache'
 Assert ((Get-Value $scan 'Processor' 'Virtualization') -eq 'On') 'virtualization is on when a hypervisor runs'
-Assert ((Get-Value $scan 'Memory' 'Installed') -like '64 GB (62 GB usable)') "installed memory ($(Get-Value $scan 'Memory' 'Installed'))"
+Assert ((Get-Value $scan 'Memory' 'Total') -like '64 GB (62 GB usable)') "installed memory ($(Get-Value $scan 'Memory' 'Total'))"
 Assert ((Get-Value $scan 'Memory' 'Slots') -eq '2 of 2 used') 'memory slots'
 Assert ((Get-Value $scan 'Memory' 'Module 1') -eq '32 GB DDR5 5600 MT/s Example EX32G56') 'memory module'
 Assert ((Get-Value $scan 'Memory' 'Module 2') -eq '32 GB DDR5 5600 MT/s EX32G56') 'unknown maker is left out'

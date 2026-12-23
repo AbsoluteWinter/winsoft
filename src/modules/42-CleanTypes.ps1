@@ -17,8 +17,20 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace WinsoftClean1
+namespace WinsoftClean2
 {
+    // Texts for what C# writes itself. Set from $TextTable; English when empty.
+    public static class Lang
+    {
+        public static Dictionary<string, string> Texts;
+        public static string T(string text, params object[] args)
+        {
+            string found;
+            if (Texts == null || !Texts.TryGetValue(text, out found)) { found = text; }
+            return args.Length > 0 ? string.Format(found, args) : found;
+        }
+    }
+
     public class CleanItem : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler PropertyChanged;
@@ -42,7 +54,7 @@ namespace WinsoftClean1
 
         private long _size;
         public long Size { get { return _size; } set { _size = value; Raise("Size"); Raise("SizeText"); } }
-        public string SizeText { get { return SizeKnown ? Disk.Format(_size) : "up to " + Disk.Format(_size); } }
+        public string SizeText { get { return SizeKnown ? Disk.Format(_size) : Lang.T("up to {0}", Disk.Format(_size)); } }
 
         private bool _isSelected;
         public bool IsSelected { get { return _isSelected; } set { if (_isSelected != value) { _isSelected = value; Raise("IsSelected"); } } }
@@ -57,13 +69,14 @@ namespace WinsoftClean1
             {
                 if (LastUsed == DateTime.MinValue) { return ""; }
                 int days = (int)(DateTime.UtcNow - LastUsed).TotalDays;
-                if (days <= 0) { return "Today"; }
-                if (days == 1) { return "Yesterday"; }
-                if (days < 60) { return days + " days ago"; }
-                if (days < 730) { return (days / 30) + " months ago"; }
-                return (days / 365) + " years ago";
+                if (days <= 0) { return Lang.T("Today"); }
+                if (days == 1) { return Lang.T("Yesterday"); }
+                if (days < 60) { return Lang.T("{0} days ago", days); }
+                if (days < 730) { return Lang.T("{0} months ago", days / 30); }
+                return Lang.T("{0} years ago", days / 365);
             }
         }
+        public string LevelText { get { return Lang.T(Level); } }
         public string LevelColor { get { return Level == "Automatic" ? "#15803D" : Level == "Reinstall" ? "#1D4ED8" : "#B45309"; } }
         public string LevelBackground { get { return Level == "Automatic" ? "#DCFCE7" : Level == "Reinstall" ? "#DBEAFE" : "#FEF3C7"; } }
     }
@@ -250,14 +263,14 @@ namespace WinsoftClean1
         public static string WhyUnsafe(string path, string[] keep, string[] system)
         {
             string full;
-            try { full = Path.GetFullPath(path); } catch (Exception) { return "The path is not valid"; }
+            try { full = Path.GetFullPath(path); } catch (Exception) { return Lang.T("The path is not valid"); }
             string real = FinalPath(full);
-            if (real == null) { return "The folder could not be opened"; }
+            if (real == null) { return Lang.T("The folder could not be opened"); }
             foreach (string p in new string[] { full, real })
             {
-                if (p.Length < 4 || p[1] != ':' || p[2] != '\\') { return "Not a folder on a local drive"; }
-                foreach (string k in keep) { if (!string.IsNullOrEmpty(k) && Under(k, p)) { return "It holds " + k; } }
-                foreach (string s in system) { if (!string.IsNullOrEmpty(s) && Under(p, s)) { return "It is a Windows system folder"; } }
+                if (p.Length < 4 || p[1] != ':' || p[2] != '\\') { return Lang.T("Not a folder on a local drive"); }
+                foreach (string k in keep) { if (!string.IsNullOrEmpty(k) && Under(k, p)) { return Lang.T("It holds {0}", k); } }
+                foreach (string s in system) { if (!string.IsNullOrEmpty(s) && Under(p, s)) { return Lang.T("It is a Windows system folder"); } }
             }
             return null;
         }
@@ -302,14 +315,14 @@ namespace WinsoftClean1
             string temp = Path.GetDirectoryName(path).TrimEnd('\\') + "\\.winsoft-del-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             if (MoveFileExW(Long(path), Long(temp), 0)) { return temp; }
             r.Failed++;
-            r.Error = "In use: " + LastError();
+            r.Error = Lang.T("In use: {0}", LastError());
             return null;
         }
 
         public static DeleteResult DeleteFolder(string path)
         {
             DeleteResult r = new DeleteResult();
-            if (IsLink(path)) { r.Failed = 1; r.Error = "It is a link"; return r; }
+            if (IsLink(path)) { r.Failed = 1; r.Error = Lang.T("It is a link"); return r; }
             string temp = SetAside(path, r);
             if (temp == null) { return r; }
             DeleteTree(temp, r);
@@ -321,12 +334,12 @@ namespace WinsoftClean1
         public static DeleteResult RecycleFolder(string path, IntPtr hwnd, CleanProgress progress)
         {
             DeleteResult r = new DeleteResult();
-            if (IsLink(path)) { r.Failed = 1; r.Error = "It is a link"; return r; }
+            if (IsLink(path)) { r.Failed = 1; r.Error = Lang.T("It is a link"); return r; }
             long bytes = Measure(path, progress).Bytes;
             if (progress.Cancel) { return r; }
             string temp = SetAside(path, r);
             if (temp == null) { return r; }
-            if (!MoveFileExW(Long(temp), Long(path), 0)) { r.Failed++; r.Error = "It is now named " + temp + ": " + LastError(); return r; }
+            if (!MoveFileExW(Long(temp), Long(path), 0)) { r.Failed++; r.Error = Lang.T("It is now named {0}: {1}", temp, LastError()); return r; }
 
             ShFileOp op = new ShFileOp();
             op.Hwnd = hwnd;
@@ -340,7 +353,7 @@ namespace WinsoftClean1
             finally { Marshal.FreeHGlobal(op.From); }
             if (!Exists(path)) { r.Bytes = bytes; return r; }
             r.Failed++;
-            r.Error = op.Aborted != 0 ? "Cancelled" : "The Recycle Bin did not accept it (code " + code + ")";
+            r.Error = op.Aborted != 0 ? Lang.T("Cancelled") : Lang.T("The Recycle Bin did not accept it (code {0})", code);
             return r;
         }
 
@@ -349,7 +362,7 @@ namespace WinsoftClean1
         {
             DeleteResult total = new DeleteResult();
             List<Entry> entries = List(path);
-            if (entries == null) { total.Failed = 1; total.Error = "The folder could not be opened"; return total; }
+            if (entries == null) { total.Failed = 1; total.Error = Lang.T("The folder could not be opened"); return total; }
             foreach (Entry e in entries)
             {
                 if (progress.Cancel) { break; }
