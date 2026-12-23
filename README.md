@@ -10,6 +10,7 @@ irm https://raw.githubusercontent.com/AbsoluteWinter/winsoft/refs/heads/main/bui
 
 - **Install apps**: pick apps and install them with winget, pip, Chocolatey or Scoop.
 - **Free up space**: find and clean what dev tools leave behind: package caches (uv, pip, npm, Cargo, Gradle, NuGet...), project folders (`node_modules`, `.venv`, `target`, `__pycache__`...), Docker, WSL virtual disks, and editor and AI caches. The scan only reads. Files tracked by Git, Docker volumes and folders in use are left alone.
+- **This PC**: shows the specs of the computer (Windows, processor, memory, graphics, storage, network). *Copy specs* leaves out the serial number and network addresses unless you ask for them.
 - **Group Policy**: back up and restore Local Group Policy with Microsoft's LGPO.exe. A restore backs up the current policy first.
 - **Settings**: delete for good or use the Recycle Bin, which project folders to scan, where policy backups go. Kept in `%APPDATA%\Winsoft\settings.json`.
 

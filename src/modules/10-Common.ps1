@@ -4,9 +4,10 @@
 # ==============================================================================
 
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "2.2.0"
-$ScriptReleaseDate = "2026-12-23"
+$ScriptVersion     = "2.3.0"
+$ScriptReleaseDate = "2026-12-24"
 $ScriptAuthor      = "Nam Hoang"
+$ScriptRepoUrl     = "https://github.com/AbsoluteWinter/winsoft"
 
 
 function Test-PackageIdSafe {

@@ -155,6 +155,15 @@ try {
     $null = [IO.Directory]::CreateDirectory("$root\gpo\GPO_20261204_101530")
     $backups = @(Get-PolicyBackups -Folder "$root\gpo")
     Assert ($backups.Count -eq 2 -and -not $backups[0].IsComplete -and $backups[1].Description -eq 'Baseline' -and $backups[1].Computer -eq 'PC01' -and $backups[1].Contents -eq 'Computer') 'policy backups are listed, incomplete ones marked'
+    New-Text "$local\Microsoft\WinGet\Packages\${LgpoWingetId}_Microsoft.Winget.Source_x\LGPO_30\LGPO.exe"
+    New-Text "$local\Microsoft\WinGet\Packages\Other.App_x\LGPO.exe"
+    $foundLgpo = @(Find-WingetLgpo -PackageId $LgpoWingetId | Where-Object { $_ -like "$root*" })
+    Assert ($foundLgpo.Count -eq 1 -and $foundLgpo[0] -like '*\LGPO_30\LGPO.exe') 'LGPO.exe installed by winget is found'
+    # A stand-in for winget that does nothing: the setup must go on to the download
+    New-Text "$root\fake-winget.cmd" '@exit /b 1'
+    $setupError = ''
+    try { $null = & $LgpoSetupScript @{ Winget = "$root\fake-winget.cmd"; PackageId = $LgpoWingetId; Finder = ${function:Find-WingetLgpo}.ToString(); Url = 'http://127.0.0.1:9/none.zip'; Target = "$root\lgpo\LGPO.exe" } } catch { $setupError = "$_" }
+    Assert ($setupError -and -not [IO.File]::Exists("$root\lgpo\LGPO.exe")) 'an unsigned winget copy is not accepted, and a failed download says so'
     Assert (-not (Test-LgpoFile "$root\gpo\GPO_20261203_101530\info.txt")) 'an unsigned file is not accepted as LGPO.exe'
 }
 finally {

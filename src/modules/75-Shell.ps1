@@ -11,18 +11,22 @@ function Update-Settings {
 }
 
 function Show-Page {
-    param([ValidateSet('Apps', 'Clean', 'Policy', 'Settings')][string]$Page)
-    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Policy', $PagePolicy), @('Settings', $PageSettings))) {
+    param([ValidateSet('Apps', 'Clean', 'Specs', 'Policy', 'Settings', 'About')][string]$Page)
+    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Specs', $PageSpecs), @('Policy', $PagePolicy), @('Settings', $PageSettings), @('About', $PageAbout))) {
         $p[1].Visibility = if ($p[0] -eq $Page) { 'Visible' } else { 'Collapsed' }
     }
     if ($Page -eq 'Clean') { Update-CleanStatus }
+    if ($Page -eq 'Specs') { Update-SpecPage }
     if ($Page -eq 'Policy') { Update-PolicyPage }
+    if ($Page -eq 'About') { Update-AboutPage }
 }
 
 $NavApps.Add_Checked({ Show-Page 'Apps' })
 $NavClean.Add_Checked({ Show-Page 'Clean' })
+$NavSpecs.Add_Checked({ Show-Page 'Specs' })
 $NavPolicy.Add_Checked({ Show-Page 'Policy' })
 $NavSettings.Add_Checked({ Show-Page 'Settings' })
+$NavAbout.Add_Checked({ Show-Page 'About' })
 
 function Start-BackgroundJob {
     <#

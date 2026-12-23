@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Windows Software Batch Installer v2.2.0 - single-file edition for irm | iex.
+Windows Software Batch Installer v2.3.0 - single-file edition for irm | iex.
 
 .DESCRIPTION
 Pick apps in a GUI and install them with winget, pip, Chocolatey or Scoop. Everything is in

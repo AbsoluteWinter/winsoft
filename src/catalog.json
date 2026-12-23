@@ -2646,6 +2646,19 @@
       ]
     },
     {
+      "id": "Microsoft.SecurityComplianceToolkit.LGPO",
+      "name": "LGPO",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "group-policy",
+        "cli",
+        "admin"
+      ],
+      "note": "Command-line tool for Local Group Policy, used by the Group Policy page"
+    },
+    {
       "id": "CodingWondersSoftware.DISMTools.Stable",
       "name": "DISMTools",
       "manager": "winget",

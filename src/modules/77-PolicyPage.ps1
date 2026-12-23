@@ -5,15 +5,17 @@
 $PolicyState = @{ Process = $null; JobFile = ''; ResultFile = ''; ScriptFile = ''; Lgpo = $null; Downloading = $false }
 
 function Get-LgpoPath {
-    # Checked once per session, and again when it changes: reading a signature takes a moment
+    # Remembered once found, because reading a signature takes a moment. Checked again when the
+    # page opens (Update-PolicyPage), so an install or uninstall in the meantime is noticed.
     if ($null -eq $PolicyState.Lgpo) {
         $PolicyState.Lgpo = ''
-        foreach ($p in @($Settings.LgpoPath, $LgpoDefaultPath)) { if (Test-LgpoFile $p) { $PolicyState.Lgpo = $p; break } }
+        foreach ($p in @($Settings.LgpoPath) + @(Find-WingetLgpo -PackageId $LgpoWingetId) + @($LgpoDefaultPath)) { if (Test-LgpoFile $p) { $PolicyState.Lgpo = $p; break } }
     }
     return $PolicyState.Lgpo
 }
 
 function Update-PolicyPage {
+    if (-not $PolicyState.Lgpo -or -not (Test-Path -LiteralPath $PolicyState.Lgpo)) { $PolicyState.Lgpo = $null }
     $lgpoPath = Get-LgpoPath
     $busy = [bool]$PolicyState.Process
     $CardLgpo.Visibility = if ($lgpoPath) { 'Collapsed' } else { 'Visible' }
@@ -118,15 +120,23 @@ $BtnLgpoBrowse.Add_Click({
 
 $BtnLgpoDownload.Add_Click({
     $BtnLgpoDownload.IsEnabled = $false
-    $BtnLgpoDownload.Content = 'Downloading...'
-    Start-BackgroundJob -Script $LgpoDownloadScript -Job @{ Url = $LgpoDownloadUrl; Target = $LgpoDefaultPath } -OnDone {
-        param($ignored, $downloadError)
+    $BtnLgpoDownload.Content = 'Installing...'
+    $lgpoJob = @{
+        Winget = [string](Get-WingetPath); PackageId = $LgpoWingetId; Finder = ${function:Find-WingetLgpo}.ToString()
+        Url = $LgpoDownloadUrl; Target = $LgpoDefaultPath
+    }
+    Start-BackgroundJob -Script $LgpoSetupScript -Job $lgpoJob -OnDone {
+        param($lgpoSource, $setupError)
         $BtnLgpoDownload.IsEnabled = $true
-        $BtnLgpoDownload.Content = 'Download from Microsoft'
+        $BtnLgpoDownload.Content = 'Install LGPO'
         $PolicyState.Lgpo = $null
         Update-PolicyPage
-        if (-not $downloadError) { $TxtPolicyStatus.Text = 'LGPO.exe is ready.'; return }
-        $answer = Show-Message -Text "The download did not work:`n$downloadError`n`nOpen Microsoft's download page? Tick LGPO.zip there, unpack it, then use `"I have it...`"." -Title "LGPO.exe" -Buttons YesNo -Icon Warning
+        if (-not $setupError) {
+            $TxtPolicyStatus.Text = if ($lgpoSource -eq 'winget') { 'LGPO.exe is ready, installed with winget.' } else { 'LGPO.exe is ready, downloaded from Microsoft.' }
+            if ($lgpoSource -eq 'winget') { Start-InstalledAppsScan }    # shows it as installed in the app list
+            return
+        }
+        $answer = Show-Message -Text "LGPO could not be installed:`n$setupError`n`nOpen Microsoft's download page? Tick LGPO.zip there, unpack it, then use `"I have it...`"." -Title "LGPO.exe" -Buttons YesNo -Icon Warning
         if ($answer -eq [System.Windows.MessageBoxResult]::Yes) { Start-Process $LgpoDownloadPage }
     }
 })

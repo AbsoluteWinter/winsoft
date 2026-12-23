@@ -8,6 +8,7 @@ Windows Software Batch Installer: a WPF GUI to install apps (winget, pip, Chocol
 - `src/modules/NN-Name.ps1` - the code, joined in file-name order. The order matters: modules contain script-level code, not only functions.
 - `src/catalog.json` - app list and presets.
 - `src/ui/MainWindow.xaml` - the window.
+- `tests/specs.ps1` - tests for the This PC page, with made-up hardware.
 - `tests/cleanup.ps1` - tests for the cleanup, settings and policy list, on made-up folders in TEMP.
 - `scripts/build.py` - joins everything into `build/winsoft.ps1` and writes the UniGetUI bundles.
 - `build/winsoft.ps1` - generated, tracked, and the URL people use. Never edit it by hand.
@@ -32,7 +33,8 @@ Windows Software Batch Installer: a WPF GUI to install apps (winget, pip, Chocol
 ## Window and pages
 
 - Every `x:Name` in the XAML becomes a variable with the same name (`72-Window.ps1`).
-- One page per sidebar entry: `PageApps`, `PageClean`, `PagePolicy`, `PageSettings`. `75-Shell.ps1` switches between them and has `Start-BackgroundJob` for work that must not block the window.
+- One page per sidebar entry: `PageApps`, `PageClean`, `PageSpecs`, `PagePolicy`, `PageSettings`, `PageAbout`. `75-Shell.ps1` switches between them and has `Start-BackgroundJob` for work that must not block the window.
+- This PC: `48-PcSpecs.ps1` reads the specs in the background without admin rights. Mark a row `-Private` when it should not be copied by default (serial number, addresses).
 - User settings: `12-Settings.ps1`, written only when the user changes something.
 - The app list is grouped by `Group`. Group headers bind to `Items[0].GroupState`: the `AppGroup` object that every app of the group shares (`71-ViewModel.ps1`). This keeps a group open or closed after `$CollectionView.Refresh()`. Sort with `Set-AppSort`, which keeps the groups in A-Z order.
 
@@ -46,6 +48,7 @@ Windows Software Batch Installer: a WPF GUI to install apps (winget, pip, Chocol
 ## Group Policy
 
 - `46-GroupPolicy.ps1`. The elevated worker gets its values from a JSON file, never pasted into code, and runs LGPO.exe only with a valid Microsoft signature.
+- LGPO.exe is looked for in this order: the path in the settings, the winget package, the copy Winsoft downloaded. *Install LGPO* tries winget first, then the direct download.
 - LGPO only adds and overwrites. "Also remove policies added since" moves `registry.pol` aside first and puts it back if the restore fails.
 
 ## Rules

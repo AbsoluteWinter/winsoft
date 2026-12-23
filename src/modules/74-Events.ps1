@@ -120,53 +120,6 @@ $Window.Add_PreviewKeyDown({
     }
 })
 
-$BtnAbout.Add_Click({
-    # Uses the last scan result, so the UI thread never waits on a package manager
-    $scan = $State.LastScan
-    $wingetStatus = if ($scan -and $scan.WingetAvailable) {
-        if ($scan.WingetVersion) { "Installed ($($scan.WingetVersion))" } else { "Installed" }
-    } elseif (Test-WingetAvailable) { "Installed (version not read yet)" } else { "Not installed" }
-    $chocoStatus = if (Test-ChocoAvailable) {
-        if ($scan -and $scan.ChocoVersion) { "Installed (v$($scan.ChocoVersion), $($scan.ChocoIds.Count) packages)" } else { "Installed" }
-    } else { "Not installed" }
-    $scoopStatus = if (Test-ScoopAvailable) {
-        if ($scan -and $scan.ScoopVersion) { "Installed (v$($scan.ScoopVersion), $($scan.ScoopIds.Count) apps)" } else { "Installed" }
-    } else { "Not installed" }
-
-    $groupCount     = @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique).Count
-    $installedCount = @($Apps | Where-Object { $_.InstallStatus -eq "Installed" }).Count
-    $tickedCount    = @($Apps | Where-Object { $_.IsSelected }).Count
-    $elevation      = if ($IsElevated) { "Administrator" } else { "Standard user" }
-
-    $aboutText = @"
-$ScriptName
-Version: $ScriptVersion ($ScriptReleaseDate)
-Runtime: PowerShell $($PSVersionTable.PSVersion.ToString()) (WPF), $elevation
-
-Package managers:
-- winget: $wingetStatus
-- Chocolatey: $chocoStatus
-- Scoop: $scoopStatus
-
-Catalog:
-- Source: $CatalogLabel
-- $($Apps.Count) apps across $groupCount groups
-- $installedCount installed on this PC, $tickedCount ticked
-
-What it does:
-- Shows which apps are installed, with versions (winget, pip, Chocolatey, Scoop)
-- Installs winget, Chocolatey and Scoop when you press their Install button,
-  or by itself when a ticked app needs them
-- Presets and the app list come from catalog.json
-- Frees space taken by package caches, project folders, Docker, WSL and editors
-- Backs up and restores Local Group Policy with Microsoft's LGPO.exe
-- Imports UniGetUI lists and exports .json lists or standalone .ps1 install scripts
-
-Keyboard: Ctrl+F search, Esc clear search, Space or double-click to tick a row.
-"@
-    Show-Message -Text $aboutText -Title "About $ScriptName" | Out-Null
-})
-
 $BtnImport.Add_Click({
     $openDialog = New-Object Microsoft.Win32.OpenFileDialog
     $openDialog.Title  = "Select UniGetUI JSON Export File"

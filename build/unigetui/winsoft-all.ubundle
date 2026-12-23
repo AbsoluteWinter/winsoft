@@ -1521,6 +1521,13 @@
       "ManagerName": "Winget"
     },
     {
+      "Id": "Microsoft.SecurityComplianceToolkit.LGPO",
+      "Name": "LGPO",
+      "Version": "",
+      "Source": "winget",
+      "ManagerName": "Winget"
+    },
+    {
       "Id": "CodingWondersSoftware.DISMTools.Stable",
       "Name": "DISMTools",
       "Version": "",

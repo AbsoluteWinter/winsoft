@@ -8,6 +8,26 @@ $LgpoDownloadUrl  = 'https://download.microsoft.com/download/8/5/C/85C25433-A1B0
 $LgpoDownloadPage = 'https://www.microsoft.com/en-us/download/details.aspx?id=55319'
 $LgpoDefaultPath  = Join-Path $env:LOCALAPPDATA 'Winsoft\LGPO\LGPO.exe'
 
+$LgpoWingetId     = 'Microsoft.SecurityComplianceToolkit.LGPO'
+
+function Find-WingetLgpo {
+    # LGPO.exe files installed by winget, for this user or for all users. The file itself is
+    # used and not the "lgpo" link, because this window's PATH may be older than the install.
+    # Also runs in the background job, so it must not use anything else from this script.
+    [OutputType([string[]])]
+    param([string]$PackageId)
+    foreach ($base in @((Join-Path $env:LOCALAPPDATA 'Microsoft'), $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432 | Where-Object { $_ } | Select-Object -Unique)) {
+        $packages = Join-Path $base 'WinGet\Packages'
+        if (-not (Test-Path -LiteralPath $packages)) { continue }
+        Get-ChildItem -LiteralPath $packages -Directory -Filter "${PackageId}_*" -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Filter 'LGPO.exe' -ErrorAction SilentlyContinue } |
+            ForEach-Object { $_.FullName }
+    }
+    # A custom package folder in the winget settings is only found through the link
+    $link = Get-Command lgpo.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($link) { $link.Source }
+}
+
 function Test-LgpoFile {
     # True only for a file with a valid Microsoft signature, because it is run as administrator
     [OutputType([bool])]
@@ -147,11 +167,29 @@ catch { $result.Message = $_.Exception.Message; Write-Host $_.Exception.Message 
 [IO.File]::WriteAllText($job.ResultPath, (ConvertTo-Json -InputObject $result), $utf8)
 '@
 
-$LgpoDownloadScript = {
-    # $Job: Url, Target. Returns nothing; throws when the download or the signature is wrong.
+$LgpoSetupScript = {
+    # $Job: Winget (path or empty), PackageId, Finder (text of Find-WingetLgpo), Url, Target.
+    # Returns 'winget' or 'download'; throws when neither way gives a file signed by Microsoft.
     param([hashtable]$Job)
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
+
+    function Test-Signed {
+        param([string]$Path)
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path
+        return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(^|, )O=Microsoft Corporation(,|$)')
+    }
+
+    if ($Job.Winget) {
+        try {
+            $ErrorActionPreference = 'Continue'    # winget text on stderr must not count as an error
+            & $Job.Winget install --id $Job.PackageId --exact --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
+        } catch { }
+        finally { $ErrorActionPreference = 'Stop' }
+        # Look for the file instead of the exit code: "already installed" is not a failure here
+        foreach ($file in @(& ([scriptblock]::Create($Job.Finder)) -PackageId $Job.PackageId)) { if (Test-Signed $file) { return 'winget' } }
+    }
+
     $temp = Join-Path $env:TEMP ('winsoft_lgpo_' + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $temp
     try {
@@ -160,11 +198,11 @@ $LgpoDownloadScript = {
         Expand-Archive -LiteralPath $zip -DestinationPath $temp -Force
         $exe = Get-ChildItem -LiteralPath $temp -Recurse -Filter 'LGPO.exe' | Select-Object -First 1
         if (-not $exe) { throw 'LGPO.exe is not in the downloaded file.' }
-        $sig = Get-AuthenticodeSignature -LiteralPath $exe.FullName
-        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw 'The downloaded LGPO.exe has no valid Microsoft signature.' }
+        if (-not (Test-Signed $exe.FullName)) { throw 'The downloaded LGPO.exe has no valid Microsoft signature.' }
         $dir = Split-Path -Parent $Job.Target
         if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
         Copy-Item -LiteralPath $exe.FullName -Destination $Job.Target -Force
     }
     finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+    return 'download'
 }

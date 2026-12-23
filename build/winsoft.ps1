@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Windows Software Batch Installer v2.2.0 - single-file edition for irm | iex.
+Windows Software Batch Installer v2.3.0 - single-file edition for irm | iex.
 
 .DESCRIPTION
 Pick apps in a GUI and install them with winget, pip, Chocolatey or Scoop. Everything is in
@@ -59,9 +59,10 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 # ==============================================================================
 
 $ScriptName        = "Windows Software Batch Installer"
-$ScriptVersion     = "2.2.0"
-$ScriptReleaseDate = "2026-12-23"
+$ScriptVersion     = "2.3.0"
+$ScriptReleaseDate = "2026-12-24"
 $ScriptAuthor      = "Nam Hoang"
+$ScriptRepoUrl     = "https://github.com/AbsoluteWinter/winsoft"
 
 
 function Test-PackageIdSafe {
@@ -2054,6 +2055,26 @@ $LgpoDownloadUrl  = 'https://download.microsoft.com/download/8/5/C/85C25433-A1B0
 $LgpoDownloadPage = 'https://www.microsoft.com/en-us/download/details.aspx?id=55319'
 $LgpoDefaultPath  = Join-Path $env:LOCALAPPDATA 'Winsoft\LGPO\LGPO.exe'
 
+$LgpoWingetId     = 'Microsoft.SecurityComplianceToolkit.LGPO'
+
+function Find-WingetLgpo {
+    # LGPO.exe files installed by winget, for this user or for all users. The file itself is
+    # used and not the "lgpo" link, because this window's PATH may be older than the install.
+    # Also runs in the background job, so it must not use anything else from this script.
+    [OutputType([string[]])]
+    param([string]$PackageId)
+    foreach ($base in @((Join-Path $env:LOCALAPPDATA 'Microsoft'), $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432 | Where-Object { $_ } | Select-Object -Unique)) {
+        $packages = Join-Path $base 'WinGet\Packages'
+        if (-not (Test-Path -LiteralPath $packages)) { continue }
+        Get-ChildItem -LiteralPath $packages -Directory -Filter "${PackageId}_*" -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Filter 'LGPO.exe' -ErrorAction SilentlyContinue } |
+            ForEach-Object { $_.FullName }
+    }
+    # A custom package folder in the winget settings is only found through the link
+    $link = Get-Command lgpo.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($link) { $link.Source }
+}
+
 function Test-LgpoFile {
     # True only for a file with a valid Microsoft signature, because it is run as administrator
     [OutputType([bool])]
@@ -2193,11 +2214,29 @@ catch { $result.Message = $_.Exception.Message; Write-Host $_.Exception.Message 
 [IO.File]::WriteAllText($job.ResultPath, (ConvertTo-Json -InputObject $result), $utf8)
 '@
 
-$LgpoDownloadScript = {
-    # $Job: Url, Target. Returns nothing; throws when the download or the signature is wrong.
+$LgpoSetupScript = {
+    # $Job: Winget (path or empty), PackageId, Finder (text of Find-WingetLgpo), Url, Target.
+    # Returns 'winget' or 'download'; throws when neither way gives a file signed by Microsoft.
     param([hashtable]$Job)
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
+
+    function Test-Signed {
+        param([string]$Path)
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path
+        return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(^|, )O=Microsoft Corporation(,|$)')
+    }
+
+    if ($Job.Winget) {
+        try {
+            $ErrorActionPreference = 'Continue'    # winget text on stderr must not count as an error
+            & $Job.Winget install --id $Job.PackageId --exact --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
+        } catch { }
+        finally { $ErrorActionPreference = 'Stop' }
+        # Look for the file instead of the exit code: "already installed" is not a failure here
+        foreach ($file in @(& ([scriptblock]::Create($Job.Finder)) -PackageId $Job.PackageId)) { if (Test-Signed $file) { return 'winget' } }
+    }
+
     $temp = Join-Path $env:TEMP ('winsoft_lgpo_' + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $temp
     try {
@@ -2206,13 +2245,228 @@ $LgpoDownloadScript = {
         Expand-Archive -LiteralPath $zip -DestinationPath $temp -Force
         $exe = Get-ChildItem -LiteralPath $temp -Recurse -Filter 'LGPO.exe' | Select-Object -First 1
         if (-not $exe) { throw 'LGPO.exe is not in the downloaded file.' }
-        $sig = Get-AuthenticodeSignature -LiteralPath $exe.FullName
-        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw 'The downloaded LGPO.exe has no valid Microsoft signature.' }
+        if (-not (Test-Signed $exe.FullName)) { throw 'The downloaded LGPO.exe has no valid Microsoft signature.' }
         $dir = Split-Path -Parent $Job.Target
         if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
         Copy-Item -LiteralPath $exe.FullName -Destination $Job.Target -Force
     }
     finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+    return 'download'
+}
+# ==============================================================================
+# PcSpecs.ps1 - read the specs of this PC (hardware, Windows, network)
+# Only reads, needs no admin rights and sends nothing anywhere.
+# ==============================================================================
+
+$SpecScanScript = {
+    # Runs in a background runspace, so it must be self-contained. Returns a list of sections:
+    #   Title, Column (0 left, 1 right) and Rows: Label, Value, Percent (-1 = no bar), IsPrivate
+    # IsPrivate marks what should not end up in a forum post: serial number, IP and MAC addresses.
+    param([hashtable]$Job)
+    $ErrorActionPreference = 'Stop'
+    $sections = New-Object System.Collections.Generic.List[object]
+    $script:rows = $null
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+
+    function Add-Row {
+        param([string]$Label, $Value, [double]$Percent = -1, [switch]$Private)
+        $text = ([string]$Value).Trim()
+        if (-not $text) { return }
+        $script:rows.Add([PSCustomObject]@{ Label = $Label; Value = $text; Percent = $Percent; HasBar = ($Percent -ge 0); IsPrivate = [bool]$Private })
+    }
+    function Add-Section {
+        # One part that cannot be read must not hide the others
+        param([string]$Title, [int]$Column, [scriptblock]$Read)
+        $script:rows = New-Object System.Collections.Generic.List[object]
+        try { . $Read } catch { Add-Row 'Not complete' "Windows did not give all details: $($_.Exception.Message)" }
+        if ($script:rows.Count) { $sections.Add([PSCustomObject]@{ Title = $Title; Column = $Column; Rows = $script:rows.ToArray() }) }
+    }
+    function Get-Cim {
+        param([string]$Class, [string]$Namespace = 'root/cimv2', [string]$Filter)
+        $cimArgs = @{ ClassName = $Class; Namespace = $Namespace; OperationTimeoutSec = 20 }
+        if ($Filter) { $cimArgs.Filter = $Filter }
+        return @(Get-CimInstance @cimArgs)
+    }
+    function Get-RegValue {
+        param([string]$Path, [string]$Name)
+        $key = Get-ItemProperty -LiteralPath $Path -ErrorAction SilentlyContinue
+        if ($key -and $key.PSObject.Properties[$Name]) { return $key.$Name }
+    }
+    function Format-Size {
+        param([double]$Bytes)
+        foreach ($u in @(@(1TB, 'TB', '0.##'), @(1GB, 'GB', '0.#'), @(1MB, 'MB', '0'))) {
+            if ($Bytes -ge $u[0]) { return ($Bytes / $u[0]).ToString($u[2], $inv) + ' ' + $u[1] }
+        }
+        return ($Bytes / 1KB).ToString('0', $inv) + ' KB'
+    }
+    function Get-RealText {
+        # Many boards ship with the maker's template text still in place
+        param($Text)
+        $t = ([string]$Text).Trim()
+        if ($t -match '^(To Be Filled By O\.?E\.?M\.?|Default string|System (manufacturer|Product Name|Serial Number|Version)|Not Specified|Not Applicable|None|Unknown|O\.E\.M\.|INVALID|0+)$') { return '' }
+        return $t
+    }
+
+    Add-Section 'Computer' 0 {
+        $cs = Get-Cim Win32_ComputerSystem | Select-Object -First 1
+        Add-Row 'Name' $env:COMPUTERNAME
+        Add-Row 'Model' ((@((Get-RealText $cs.Manufacturer), (Get-RealText $cs.Model)) | Where-Object { $_ }) -join ' ')
+        $kind = @{ 1 = 'Desktop'; 2 = 'Laptop or tablet'; 3 = 'Workstation'; 4 = 'Server'; 5 = 'Small office server'; 7 = 'Server' }[[int]$cs.PCSystemType]
+        Add-Row 'Type' $kind
+        Add-Row $(if ($cs.PartOfDomain) { 'Domain' } else { 'Workgroup' }) $cs.Domain
+        $board = Get-Cim Win32_BaseBoard | Select-Object -First 1
+        Add-Row 'Motherboard' ((@((Get-RealText $board.Manufacturer), (Get-RealText $board.Product)) | Where-Object { $_ }) -join ' ')
+        $bios = Get-Cim Win32_BIOS | Select-Object -First 1
+        $biosDate = if ($bios.ReleaseDate) { ' (' + ([datetime]$bios.ReleaseDate).ToString('yyyy-MM-dd') + ')' } else { '' }
+        Add-Row 'BIOS' "$($bios.SMBIOSBIOSVersion)$biosDate"
+        Add-Row 'Serial number' (Get-RealText $bios.SerialNumber) -Private
+        foreach ($b in (Get-Cim Win32_Battery)) { Add-Row 'Battery' "$($b.EstimatedChargeRemaining)% charged" ([Math]::Min(100, [double]$b.EstimatedChargeRemaining)) }
+    }
+
+    Add-Section 'Windows' 0 {
+        $os = Get-Cim Win32_OperatingSystem | Select-Object -First 1
+        $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+        Add-Row 'Edition' ($os.Caption -replace '^Microsoft\s+', '')
+        Add-Row 'Version' (Get-RegValue $cv 'DisplayVersion')
+        $ubr = Get-RegValue $cv 'UBR'
+        Add-Row 'Build' $(if ($null -ne $ubr) { "$($os.BuildNumber).$ubr" } else { $os.BuildNumber })
+        Add-Row 'Architecture' $os.OSArchitecture
+        if ($os.InstallDate) { Add-Row 'Installed' ([datetime]$os.InstallDate).ToString('yyyy-MM-dd') }
+        if ($os.LastBootUpTime) {
+            $up = (Get-Date) - [datetime]$os.LastBootUpTime
+            $upText = if ($up.TotalDays -ge 1) { "$([int][Math]::Floor($up.TotalDays)) d $($up.Hours) h" } else { "$($up.Hours) h $($up.Minutes) min" }
+            Add-Row 'Running for' "$upText (since $(([datetime]$os.LastBootUpTime).ToString('yyyy-MM-dd HH:mm')))"
+        }
+        $secureBoot = Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' 'UEFISecureBootEnabled'
+        Add-Row 'Secure Boot' $(if ($secureBoot -eq 1) { 'On' } elseif ($null -ne $secureBoot) { 'Off' } else { 'Not supported (legacy BIOS mode)' })
+        # Win32_Tpm needs admin rights; the device list does not
+        $tpm = Get-Cim Win32_PnPEntity -Filter "PNPClass = 'SecurityDevices'" | Where-Object { $_.Name -match 'Trusted Platform Module|TPM' } | Select-Object -First 1
+        Add-Row 'TPM' $(if ($tpm) { $tpm.Name } else { 'Not found' })
+    }
+
+    Add-Section 'Processor' 0 {
+        $cpus = Get-Cim Win32_Processor
+        $hypervisor = [bool](Get-Cim Win32_ComputerSystem | Select-Object -First 1).HypervisorPresent
+        foreach ($cpu in $cpus) {
+            Add-Row 'Name' (($cpu.Name -replace '\((R|TM)\)', '') -replace '\s+', ' ')
+            Add-Row 'Cores' "$($cpu.NumberOfCores) cores, $($cpu.NumberOfLogicalProcessors) threads"
+            if ($cpu.MaxClockSpeed) { Add-Row 'Base speed' (([double]$cpu.MaxClockSpeed / 1000).ToString('0.0#', $inv) + ' GHz') }
+            if ($cpu.L3CacheSize) { Add-Row 'L3 cache' (Format-Size ([double]$cpu.L3CacheSize * 1KB)) }
+        }
+        # With Hyper-V or WSL running, Windows reports the firmware flag as off
+        Add-Row 'Virtualization' $(if ($hypervisor -or $cpus[0].VirtualizationFirmwareEnabled) { 'On' } else { 'Off' })
+    }
+
+    Add-Section 'Memory' 0 {
+        $os = Get-Cim Win32_OperatingSystem | Select-Object -First 1
+        $sticks = @(Get-Cim Win32_PhysicalMemory)
+        $total = [double]$os.TotalVisibleMemorySize * 1KB
+        $free = [double]$os.FreePhysicalMemory * 1KB
+        $installed = [double]0
+        foreach ($s in $sticks) { $installed += [double]$s.Capacity }
+        if ($installed -gt 0) { Add-Row 'Installed' "$(Format-Size $installed) ($(Format-Size $total) usable)" } else { Add-Row 'Usable' (Format-Size $total) }
+        if ($total -gt 0) { Add-Row 'In use' "$(Format-Size ($total - $free)) of $(Format-Size $total)" (100 * ($total - $free) / $total) }
+        $types = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
+        $slots = 0
+        foreach ($a in (Get-Cim Win32_PhysicalMemoryArray)) { if ($a.Use -eq 3) { $slots += [int]$a.MemoryDevices } }
+        if ($slots -ge $sticks.Count -and $sticks.Count -gt 0) { Add-Row 'Slots' "$($sticks.Count) of $slots used" }
+        $n = 0
+        foreach ($s in $sticks) {
+            $n++
+            $speed = if ($s.ConfiguredClockSpeed) { $s.ConfiguredClockSpeed } else { $s.Speed }
+            $parts = @((Format-Size ([double]$s.Capacity)), $types[[int]$s.SMBIOSMemoryType], $(if ($speed) { "$speed MT/s" }), (Get-RealText $s.Manufacturer), (Get-RealText $s.PartNumber))
+            Add-Row "Module $n" (($parts | Where-Object { $_ }) -join ' ')
+        }
+    }
+
+    Add-Section 'Graphics' 1 {
+        # AdapterRAM stops at 4 GB, so read the real size from the driver's registry key
+        $vram = @{}
+        $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        foreach ($k in @(Get-ChildItem -LiteralPath $class -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
+            $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+            if ($p -and $p.PSObject.Properties['HardwareInformation.qwMemorySize'] -and $p.PSObject.Properties['DriverDesc']) { $vram[$p.DriverDesc] = [double]$p.'HardwareInformation.qwMemorySize' }
+        }
+        foreach ($g in (Get-Cim Win32_VideoController)) {
+            Add-Row 'Adapter' $g.Name
+            $bytes = if ($vram[$g.Name]) { $vram[$g.Name] } else { [double]$g.AdapterRAM }
+            if ($bytes -gt 0) { Add-Row 'Video memory' (Format-Size $bytes) }
+            Add-Row 'Driver' "$($g.DriverVersion)$(if ($g.DriverDate) { ' (' + ([datetime]$g.DriverDate).ToString('yyyy-MM-dd') + ')' })"
+            if ($g.CurrentHorizontalResolution) { Add-Row 'Display' "$($g.CurrentHorizontalResolution) x $($g.CurrentVerticalResolution)$(if ($g.CurrentRefreshRate -gt 1) { ", $($g.CurrentRefreshRate) Hz" })" }
+        }
+    }
+
+    Add-Section 'Storage' 1 {
+        $listed = 0
+        try {
+            $media = @{ 3 = 'HDD'; 4 = 'SSD'; 5 = 'SCM' }
+            $bus = @{ 3 = 'ATA'; 7 = 'USB'; 8 = 'RAID'; 10 = 'SAS'; 11 = 'SATA'; 12 = 'SD card'; 13 = 'MMC'; 14 = 'Virtual'; 15 = 'Virtual file'; 16 = 'Storage Spaces'; 17 = 'NVMe' }
+            $health = @{ 0 = 'healthy'; 1 = 'WARNING'; 2 = 'UNHEALTHY' }
+            foreach ($d in (Get-Cim MSFT_PhysicalDisk 'root/Microsoft/Windows/Storage' | Sort-Object { [int]$_.DeviceId })) {
+                $parts = @((Format-Size ([double]$d.Size)), $bus[[int]$d.BusType], $media[[int]$d.MediaType], $health[[int]$d.HealthStatus])
+                Add-Row "Disk $($d.DeviceId)" "$(([string]$d.FriendlyName).Trim())`n$(($parts | Where-Object { $_ }) -join ', ')"
+                $listed++
+            }
+        } catch { $listed = 0 }
+        if ($listed -eq 0) {
+            foreach ($d in (Get-Cim Win32_DiskDrive | Sort-Object Index)) { Add-Row "Disk $($d.Index)" "$(([string]$d.Model).Trim())`n$(Format-Size ([double]$d.Size))" }
+        }
+        foreach ($v in [IO.DriveInfo]::GetDrives()) {
+            if (@([IO.DriveType]::Fixed, [IO.DriveType]::Removable) -notcontains $v.DriveType -or -not $v.IsReady -or $v.TotalSize -le 0) { continue }
+            $label = if ($v.VolumeLabel) { "$($v.VolumeLabel), " } else { '' }
+            Add-Row "Drive $($v.Name.TrimEnd('\'))" "$(Format-Size $v.AvailableFreeSpace) free of $(Format-Size $v.TotalSize) ($label$($v.DriveFormat))" (100 * ($v.TotalSize - $v.AvailableFreeSpace) / $v.TotalSize)
+        }
+    }
+
+    # One section per connected network adapter; the one with a gateway first
+    $adapters = @()
+    try {
+        $adapters = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' } | ForEach-Object {
+            $ip = $_.GetIPProperties()
+            $v4 = @($ip.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' })
+            if ($v4.Count) {
+                $gateway = @($ip.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' -and "$($_.Address)" -ne '0.0.0.0' } | ForEach-Object { "$($_.Address)" })
+                [PSCustomObject]@{ Nic = $_; Ip = $ip; V4 = $v4; Gateway = $gateway; Order = $(if ($gateway.Count) { 0 } else { 1 }) }
+            }
+        } | Sort-Object Order)
+    } catch { }
+    if ($adapters.Count -eq 0) { Add-Section 'Network' 1 { Add-Row 'Status' 'No network connection found' } }
+    foreach ($a in $adapters) {
+        Add-Section "Network: $($a.Nic.Name)" 1 {
+            Add-Row 'Adapter' $a.Nic.Description
+            # An unknown speed is reported as -1 or as a huge number
+            if ($a.Nic.Speed -ge 1e12) { } elseif ($a.Nic.Speed -ge 1e9) { Add-Row 'Link speed' (($a.Nic.Speed / 1e9).ToString('0.#', $inv) + ' Gbps') } elseif ($a.Nic.Speed -ge 1e6) { Add-Row 'Link speed' (($a.Nic.Speed / 1e6).ToString('0', $inv) + ' Mbps') }
+            Add-Row 'IPv4 address' (($a.V4 | ForEach-Object { "$($_.Address)/$($_.PrefixLength)" }) -join "`n") -Private
+            $v6 = @($a.Ip.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetworkV6' -and -not $_.Address.IsIPv6LinkLocal } | ForEach-Object { "$($_.Address)" })
+            Add-Row 'IPv6 address' ($v6 -join "`n") -Private
+            Add-Row 'Gateway' ($a.Gateway -join "`n") -Private
+            Add-Row 'DNS servers' (($a.Ip.DnsAddresses | Where-Object { -not $_.IsIPv6SiteLocal } | ForEach-Object { "$_" }) -join "`n") -Private
+            $mac = [string]$a.Nic.GetPhysicalAddress()
+            if ($mac.Length -eq 12) { Add-Row 'MAC address' (($mac -replace '(..)(?!$)', '$1-')) -Private }
+        }
+    }
+    return [PSCustomObject]@{ Sections = $sections.ToArray(); Time = Get-Date }
+}
+
+function ConvertTo-SpecText {
+    <#
+    .SYNOPSIS
+    Turn the sections of a spec scan into plain text for the clipboard.
+
+    .PARAMETER IncludePrivate
+    Also write the serial number and the network addresses.
+    #>
+    [OutputType([string])]
+    param([object[]]$Sections, [switch]$IncludePrivate)
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($s in $Sections) {
+        $shown = @($s.Rows | Where-Object { $IncludePrivate -or -not $_.IsPrivate })
+        if ($shown.Count -eq 0) { continue }
+        if ($lines.Count) { $lines.Add('') }
+        $lines.Add($s.Title)
+        foreach ($r in $shown) { $lines.Add(('  {0}: {1}' -f $r.Label, ($r.Value -replace '\r?\n', ', '))) }
+    }
+    return $lines -join "`r`n"
 }
 # ==============================================================================
 # BUILT-IN CATALOG
@@ -4866,6 +5120,19 @@ $EmbeddedCatalogJson = @'
       ]
     },
     {
+      "id": "Microsoft.SecurityComplianceToolkit.LGPO",
+      "name": "LGPO",
+      "manager": "winget",
+      "source": "winget",
+      "group": "System & Hardware",
+      "tags": [
+        "group-policy",
+        "cli",
+        "admin"
+      ],
+      "note": "Command-line tool for Local Group Policy, used by the Group Policy page"
+    },
+    {
       "id": "CodingWondersSoftware.DISMTools.Stable",
       "name": "DISMTools",
       "manager": "winget",
@@ -6185,6 +6452,31 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
             <Setter Property="Padding" Value="16,14"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
+
+        <!-- Label and value rows, used on This PC and About. The value can be selected and copied. -->
+        <DataTemplate x:Key="InfoRow">
+            <Grid Margin="0,0,0,7">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="118"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Label}" Foreground="#6B7280" TextWrapping="Wrap" Margin="0,0,10,0"/>
+                <StackPanel Grid.Column="1">
+                    <TextBox Text="{Binding Value, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0" Margin="-2,0,0,0"
+                             Foreground="#111827" TextWrapping="Wrap" IsTabStop="False"/>
+                    <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="6" Margin="0,4,0,2" Foreground="#3B82F6" Background="#E5E7EB" BorderThickness="0"
+                                 Visibility="{Binding HasBar, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="InfoCard">
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource CardTitle}" Margin="0,0,0,10"/>
+                    <ItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource InfoRow}" Focusable="False"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
@@ -6202,11 +6494,12 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                 <StackPanel DockPanel.Dock="Top">
                     <RadioButton x:Name="NavApps"     Style="{StaticResource Nav}" Content="Install apps" IsChecked="True"/>
                     <RadioButton x:Name="NavClean"    Style="{StaticResource Nav}" Content="Free up space"/>
+                    <RadioButton x:Name="NavSpecs"    Style="{StaticResource Nav}" Content="This PC"/>
                     <RadioButton x:Name="NavPolicy"   Style="{StaticResource Nav}" Content="Group Policy"/>
                     <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" Content="Settings"/>
+                    <RadioButton x:Name="NavAbout"    Style="{StaticResource Nav}" Content="About"/>
                 </StackPanel>
-                <Button x:Name="BtnAbout" DockPanel.Dock="Bottom" Style="{StaticResource BtnSmall}" Content="About" Height="28"/>
-                <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,14">
+                <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,4">
                     <TextBlock Text="Package managers" FontSize="12" FontWeight="SemiBold" Foreground="#6B7280" Margin="0,0,0,8"
                                ToolTip="Chocolatey and Scoop are only needed for apps from those sources. Installing an app also sets them up when needed."/>
                     <Grid Margin="0,0,0,7" MinHeight="24">
@@ -6586,7 +6879,7 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                         <Button x:Name="BtnLgpoBrowse" Style="{StaticResource Btn}" Content="I have it..." Margin="0,0,8,0" ToolTip="Choose LGPO.exe on this PC"/>
-                        <Button x:Name="BtnLgpoDownload" Style="{StaticResource BtnPrimary}" Content="Download from Microsoft"/>
+                        <Button x:Name="BtnLgpoDownload" Style="{StaticResource BtnPrimary}" Content="Install LGPO" ToolTip="Installs it with winget, or downloads it from Microsoft when winget is not available"/>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -6700,6 +6993,77 @@ $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsI
                             <Button x:Name="BtnPolicyFolderChange" Grid.Column="1" Style="{StaticResource Btn}" Content="Change..." Margin="8,0,0,0"/>
                         </Grid>
                         <TextBlock Text="Folders made by LGPO-Tool.bat (GPO_...) are listed too." Style="{StaticResource PageHint}" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ================= Page 5: This PC ================= -->
+        <Grid x:Name="PageSpecs" Grid.Column="1" Margin="18,16,0,0" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Margin="0,0,18,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="This PC" Style="{StaticResource PageTitle}"/>
+                    <TextBlock x:Name="TxtSpecStatus" Style="{StaticResource PageHint}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <CheckBox x:Name="ChkSpecPrivate" Content="Copy serial number and addresses too" VerticalAlignment="Center" Foreground="#374151" Margin="0,0,12,0"
+                              ToolTip="Leave this off when you post the specs in public"/>
+                    <Button x:Name="BtnSpecRefresh" Style="{StaticResource Btn}" Content="Refresh" Margin="0,0,8,0"/>
+                    <Button x:Name="BtnSpecCopy" Style="{StaticResource BtnPrimary}" Content="Copy specs" IsEnabled="False"/>
+                </StackPanel>
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <Grid Margin="0,0,18,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <ItemsControl x:Name="ListSpecLeft" ItemTemplate="{StaticResource InfoCard}" Focusable="False"/>
+                    <ItemsControl x:Name="ListSpecRight" Grid.Column="2" ItemTemplate="{StaticResource InfoCard}" Focusable="False"/>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ================= Page 6: About ================= -->
+        <ScrollViewer x:Name="PageAbout" Grid.Column="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+            <StackPanel Margin="18,16,18,14" MaxWidth="760" HorizontalAlignment="Left">
+                <TextBlock Text="About" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="$ScriptName" Style="{StaticResource PageHint}" Margin="0,3,0,12"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <ItemsControl x:Name="ListAbout" ItemTemplate="{StaticResource InfoRow}" Focusable="False"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button x:Name="BtnAboutGitHub" Style="{StaticResource Btn}" Content="Open on GitHub" Margin="0,0,8,0"/>
+                            <Button x:Name="BtnAboutIssues" Style="{StaticResource Btn}" Content="Report a problem"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="What it does" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Text="Install apps" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
+                        <TextBlock Text="Shows what is installed and installs ticked apps with winget, pip, Chocolatey or Scoop. Imports UniGetUI lists, exports lists and standalone install scripts." Style="{StaticResource PageHint}"/>
+                        <TextBlock Text="Free up space" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
+                        <TextBlock Text="Cleans package caches, project folders, Docker, WSL disks, and editor and AI caches." Style="{StaticResource PageHint}"/>
+                        <TextBlock Text="This PC" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
+                        <TextBlock Text="Shows the specs of this PC. They stay on this PC." Style="{StaticResource PageHint}"/>
+                        <TextBlock Text="Group Policy" FontWeight="SemiBold" Foreground="#111827" Margin="0,10,0,0"/>
+                        <TextBlock Text="Backs up and restores Local Group Policy with Microsoft's LGPO.exe." Style="{StaticResource PageHint}"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Keyboard" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Text="Ctrl+F searches the app list, Esc clears the search, Space or double-click ticks a row." Style="{StaticResource PageHint}" Margin="0,8,0,0"/>
                     </StackPanel>
                 </Border>
             </StackPanel>
@@ -7254,53 +7618,6 @@ $Window.Add_PreviewKeyDown({
     }
 })
 
-$BtnAbout.Add_Click({
-    # Uses the last scan result, so the UI thread never waits on a package manager
-    $scan = $State.LastScan
-    $wingetStatus = if ($scan -and $scan.WingetAvailable) {
-        if ($scan.WingetVersion) { "Installed ($($scan.WingetVersion))" } else { "Installed" }
-    } elseif (Test-WingetAvailable) { "Installed (version not read yet)" } else { "Not installed" }
-    $chocoStatus = if (Test-ChocoAvailable) {
-        if ($scan -and $scan.ChocoVersion) { "Installed (v$($scan.ChocoVersion), $($scan.ChocoIds.Count) packages)" } else { "Installed" }
-    } else { "Not installed" }
-    $scoopStatus = if (Test-ScoopAvailable) {
-        if ($scan -and $scan.ScoopVersion) { "Installed (v$($scan.ScoopVersion), $($scan.ScoopIds.Count) apps)" } else { "Installed" }
-    } else { "Not installed" }
-
-    $groupCount     = @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique).Count
-    $installedCount = @($Apps | Where-Object { $_.InstallStatus -eq "Installed" }).Count
-    $tickedCount    = @($Apps | Where-Object { $_.IsSelected }).Count
-    $elevation      = if ($IsElevated) { "Administrator" } else { "Standard user" }
-
-    $aboutText = @"
-$ScriptName
-Version: $ScriptVersion ($ScriptReleaseDate)
-Runtime: PowerShell $($PSVersionTable.PSVersion.ToString()) (WPF), $elevation
-
-Package managers:
-- winget: $wingetStatus
-- Chocolatey: $chocoStatus
-- Scoop: $scoopStatus
-
-Catalog:
-- Source: $CatalogLabel
-- $($Apps.Count) apps across $groupCount groups
-- $installedCount installed on this PC, $tickedCount ticked
-
-What it does:
-- Shows which apps are installed, with versions (winget, pip, Chocolatey, Scoop)
-- Installs winget, Chocolatey and Scoop when you press their Install button,
-  or by itself when a ticked app needs them
-- Presets and the app list come from catalog.json
-- Frees space taken by package caches, project folders, Docker, WSL and editors
-- Backs up and restores Local Group Policy with Microsoft's LGPO.exe
-- Imports UniGetUI lists and exports .json lists or standalone .ps1 install scripts
-
-Keyboard: Ctrl+F search, Esc clear search, Space or double-click to tick a row.
-"@
-    Show-Message -Text $aboutText -Title "About $ScriptName" | Out-Null
-})
-
 $BtnImport.Add_Click({
     $openDialog = New-Object Microsoft.Win32.OpenFileDialog
     $openDialog.Title  = "Select UniGetUI JSON Export File"
@@ -7454,18 +7771,22 @@ function Update-Settings {
 }
 
 function Show-Page {
-    param([ValidateSet('Apps', 'Clean', 'Policy', 'Settings')][string]$Page)
-    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Policy', $PagePolicy), @('Settings', $PageSettings))) {
+    param([ValidateSet('Apps', 'Clean', 'Specs', 'Policy', 'Settings', 'About')][string]$Page)
+    foreach ($p in @(@('Apps', $PageApps), @('Clean', $PageClean), @('Specs', $PageSpecs), @('Policy', $PagePolicy), @('Settings', $PageSettings), @('About', $PageAbout))) {
         $p[1].Visibility = if ($p[0] -eq $Page) { 'Visible' } else { 'Collapsed' }
     }
     if ($Page -eq 'Clean') { Update-CleanStatus }
+    if ($Page -eq 'Specs') { Update-SpecPage }
     if ($Page -eq 'Policy') { Update-PolicyPage }
+    if ($Page -eq 'About') { Update-AboutPage }
 }
 
 $NavApps.Add_Checked({ Show-Page 'Apps' })
 $NavClean.Add_Checked({ Show-Page 'Clean' })
+$NavSpecs.Add_Checked({ Show-Page 'Specs' })
 $NavPolicy.Add_Checked({ Show-Page 'Policy' })
 $NavSettings.Add_Checked({ Show-Page 'Settings' })
+$NavAbout.Add_Checked({ Show-Page 'About' })
 
 function Start-BackgroundJob {
     <#
@@ -7755,15 +8076,17 @@ $Window.Add_Closing({
 $PolicyState = @{ Process = $null; JobFile = ''; ResultFile = ''; ScriptFile = ''; Lgpo = $null; Downloading = $false }
 
 function Get-LgpoPath {
-    # Checked once per session, and again when it changes: reading a signature takes a moment
+    # Remembered once found, because reading a signature takes a moment. Checked again when the
+    # page opens (Update-PolicyPage), so an install or uninstall in the meantime is noticed.
     if ($null -eq $PolicyState.Lgpo) {
         $PolicyState.Lgpo = ''
-        foreach ($p in @($Settings.LgpoPath, $LgpoDefaultPath)) { if (Test-LgpoFile $p) { $PolicyState.Lgpo = $p; break } }
+        foreach ($p in @($Settings.LgpoPath) + @(Find-WingetLgpo -PackageId $LgpoWingetId) + @($LgpoDefaultPath)) { if (Test-LgpoFile $p) { $PolicyState.Lgpo = $p; break } }
     }
     return $PolicyState.Lgpo
 }
 
 function Update-PolicyPage {
+    if (-not $PolicyState.Lgpo -or -not (Test-Path -LiteralPath $PolicyState.Lgpo)) { $PolicyState.Lgpo = $null }
     $lgpoPath = Get-LgpoPath
     $busy = [bool]$PolicyState.Process
     $CardLgpo.Visibility = if ($lgpoPath) { 'Collapsed' } else { 'Visible' }
@@ -7868,15 +8191,23 @@ $BtnLgpoBrowse.Add_Click({
 
 $BtnLgpoDownload.Add_Click({
     $BtnLgpoDownload.IsEnabled = $false
-    $BtnLgpoDownload.Content = 'Downloading...'
-    Start-BackgroundJob -Script $LgpoDownloadScript -Job @{ Url = $LgpoDownloadUrl; Target = $LgpoDefaultPath } -OnDone {
-        param($ignored, $downloadError)
+    $BtnLgpoDownload.Content = 'Installing...'
+    $lgpoJob = @{
+        Winget = [string](Get-WingetPath); PackageId = $LgpoWingetId; Finder = ${function:Find-WingetLgpo}.ToString()
+        Url = $LgpoDownloadUrl; Target = $LgpoDefaultPath
+    }
+    Start-BackgroundJob -Script $LgpoSetupScript -Job $lgpoJob -OnDone {
+        param($lgpoSource, $setupError)
         $BtnLgpoDownload.IsEnabled = $true
-        $BtnLgpoDownload.Content = 'Download from Microsoft'
+        $BtnLgpoDownload.Content = 'Install LGPO'
         $PolicyState.Lgpo = $null
         Update-PolicyPage
-        if (-not $downloadError) { $TxtPolicyStatus.Text = 'LGPO.exe is ready.'; return }
-        $answer = Show-Message -Text "The download did not work:`n$downloadError`n`nOpen Microsoft's download page? Tick LGPO.zip there, unpack it, then use `"I have it...`"." -Title "LGPO.exe" -Buttons YesNo -Icon Warning
+        if (-not $setupError) {
+            $TxtPolicyStatus.Text = if ($lgpoSource -eq 'winget') { 'LGPO.exe is ready, installed with winget.' } else { 'LGPO.exe is ready, downloaded from Microsoft.' }
+            if ($lgpoSource -eq 'winget') { Start-InstalledAppsScan }    # shows it as installed in the app list
+            return
+        }
+        $answer = Show-Message -Text "LGPO could not be installed:`n$setupError`n`nOpen Microsoft's download page? Tick LGPO.zip there, unpack it, then use `"I have it...`"." -Title "LGPO.exe" -Buttons YesNo -Icon Warning
         if ($answer -eq [System.Windows.MessageBoxResult]::Yes) { Start-Process $LgpoDownloadPage }
     }
 })
@@ -7923,6 +8254,76 @@ $BtnPolicyFolderChange.Add_Click({
     $TxtPolicyFolder.Text = $folder
     Update-Settings
 })
+# ==============================================================================
+# PAGES: This PC and About
+# ==============================================================================
+
+$SpecState = @{ Busy = $false; Sections = $null }
+
+function Update-SpecPage {
+    # The first visit reads the specs; later visits show the same result until Refresh
+    param([switch]$Force)
+    if ($SpecState.Busy -or ($SpecState.Sections -and -not $Force)) { return }
+    $SpecState.Busy = $true
+    $BtnSpecRefresh.IsEnabled = $false
+    $BtnSpecCopy.IsEnabled = $false
+    $TxtSpecStatus.Text = 'Reading the specs of this PC...'
+    Start-BackgroundJob -Script $SpecScanScript -Job @{} -OnDone {
+        param($specResult, $specError)
+        $SpecState.Busy = $false
+        $BtnSpecRefresh.IsEnabled = $true
+        if ($specError -or -not $specResult) {
+            $BtnSpecCopy.IsEnabled = [bool]$SpecState.Sections
+            $TxtSpecStatus.Text = "The specs could not be read: $specError"
+            return
+        }
+        $SpecState.Sections = @($specResult.Sections)
+        $ListSpecLeft.ItemsSource  = [object[]]@($SpecState.Sections | Where-Object { $_.Column -eq 0 })
+        $ListSpecRight.ItemsSource = [object[]]@($SpecState.Sections | Where-Object { $_.Column -eq 1 })
+        $BtnSpecCopy.IsEnabled = $true
+        $TxtSpecStatus.Text = "Read at $($specResult.Time.ToString('HH:mm')). Nothing is sent anywhere."
+    }
+}
+
+$BtnSpecRefresh.Add_Click({ Update-SpecPage -Force })
+$BtnSpecCopy.Add_Click({
+    $specText = ConvertTo-SpecText -Sections $SpecState.Sections -IncludePrivate:([bool]$ChkSpecPrivate.IsChecked)
+    # Another program can hold the clipboard open for a moment
+    try { [System.Windows.Clipboard]::SetDataObject($specText, $true) }
+    catch { $TxtSpecStatus.Text = 'The clipboard is in use by another program. Try again.'; return }
+    $TxtSpecStatus.Text = if ($ChkSpecPrivate.IsChecked) { 'Copied, with serial number and network addresses.' } else { 'Copied, without serial number and network addresses.' }
+})
+
+function Update-AboutPage {
+    # Uses the last scan result, so the UI thread never waits on a package manager
+    $scan = $State.LastScan
+    $wingetStatus = if ($scan -and $scan.WingetAvailable) {
+        if ($scan.WingetVersion) { "Installed ($($scan.WingetVersion))" } else { "Installed" }
+    } elseif (Test-WingetAvailable) { "Installed (version not read yet)" } else { "Not installed" }
+    $chocoStatus = if (Test-ChocoAvailable) {
+        if ($scan -and $scan.ChocoVersion) { "Installed (v$($scan.ChocoVersion), $($scan.ChocoIds.Count) packages)" } else { "Installed" }
+    } else { "Not installed" }
+    $scoopStatus = if (Test-ScoopAvailable) {
+        if ($scan -and $scan.ScoopVersion) { "Installed (v$($scan.ScoopVersion), $($scan.ScoopIds.Count) apps)" } else { "Installed" }
+    } else { "Not installed" }
+    $groupCount     = @($Apps | ForEach-Object { $_.Group } | Select-Object -Unique).Count
+    $installedCount = @($Apps | Where-Object { $_.InstallStatus -eq "Installed" }).Count
+
+    $ListAbout.ItemsSource = [object[]]@(
+        [PSCustomObject]@{ Label = 'Version'; Value = "$ScriptVersion ($ScriptReleaseDate)" }
+        [PSCustomObject]@{ Label = 'Author'; Value = $ScriptAuthor }
+        [PSCustomObject]@{ Label = 'License'; Value = 'MIT' }
+        [PSCustomObject]@{ Label = 'Runs on'; Value = "PowerShell $($PSVersionTable.PSVersion), as $(if ($IsElevated) { 'administrator' } else { 'standard user' })" }
+        [PSCustomObject]@{ Label = 'App list'; Value = "$($Apps.Count) apps in $groupCount groups, $installedCount installed on this PC`nFrom: $CatalogLabel" }
+        [PSCustomObject]@{ Label = 'winget'; Value = $wingetStatus }
+        [PSCustomObject]@{ Label = 'Chocolatey'; Value = $chocoStatus }
+        [PSCustomObject]@{ Label = 'Scoop'; Value = $scoopStatus }
+        [PSCustomObject]@{ Label = 'Settings file'; Value = $(if (Test-Path -LiteralPath $SettingsPath) { $SettingsPath } else { "$SettingsPath`nNot created yet: all settings are at their defaults" }) }
+    )
+}
+
+$BtnAboutGitHub.Add_Click({ Start-Process $ScriptRepoUrl })
+$BtnAboutIssues.Add_Click({ Start-Process "$ScriptRepoUrl/issues" })
 # ==============================================================================
 # START
 # ==============================================================================
